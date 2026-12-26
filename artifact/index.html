@@ -350,9 +350,84 @@ pub extern "C" fn <span class="good">reconnect_followup</span>(timer: *mut u32) 
   </div>
 </section>
 
+<!-- 08 a correção -->
+<section class="reveal">
+  <div class="wrap">
+    <div class="step-no">08 · A CORREÇÃO</div>
+    <h2>O conserto, em Rust</h2>
+    <p>Lembra que o local do patch (<code>0x30000434</code>) já é um <code>BL</code> — uma <em>chamada</em>? Então nem precisamos do detour clássico com salto-e-volta. Basta <b>trocar o alvo da chamada</b>: em vez de chamar “desabilitar o timer”, ela chama o <b>nosso</b> código, anexado no fim da imagem. Nosso código recebe o ponteiro do timer em <code>r0</code>, decide, e retorna com <code>bx lr</code>.</p>
+    <pre class="code"><span class="dim">// firmware-fix/src/main.rs — no_std, compilado p/ thumbv7m-none-eabi</span>
+#[no_mangle]
+pub extern "C" fn <span class="good">reconnect_followup</span>(timer: u32) {
+    if <span class="acc">wifi_conectado</span>() { <span class="bad">disable</span>(timer); }            <span class="dim">// voltou: comportamento original</span>
+    else { <span class="good">arm_timer</span>(timer, clock(), 3000); }   <span class="dim">// caído: tenta de novo em 3s</span>
+}</pre>
+    <div class="stage" style="margin-top:4px">
+      <div class="asm-col">
+        <div class="asm" style="color:var(--code-ink)"><span class="a">0x30000434</span>  <span id="bltxt">bl 0x30000346</span>  <span class="a" id="blcmt">; desabilitar (o bug)</span></div>
+      </div>
+      <div class="stepcap" id="blcap">A chamada aponta para “desabilitar”. Clique para redirecioná-la ao nosso código.</div>
+    </div>
+    <div class="controls"><button class="btn primary" id="blbtn">Redirecionar a chamada ▸</button></div>
+    <div class="note good">Sem cave, sem salto-e-volta: 4 bytes mudam (o alvo do <code>BL</code>) e a imagem ganha ~16 bytes no fim (o stub). O resto do firmware não percebe.</div>
+    <script>(function(){var b=document.getElementById('blbtn'),t=document.getElementById('bltxt'),c=document.getElementById('blcmt'),cap=document.getElementById('blcap'),on=false;b.addEventListener('click',function(){on=!on;if(on){t.textContent='bl 0x30088000';t.style.color='var(--good)';c.textContent='; → nosso reconnect_followup';cap.innerHTML='<b>Redirecionado.</b> Agora a mesma chamada entra no nosso código Rust, que re-arma o timer enquanto a luz estiver caída.';b.textContent='↩ Reverter';}else{t.textContent='bl 0x30000346';t.style.color='';c.textContent='; desabilitar (o bug)';cap.textContent='A chamada aponta para “desabilitar”. Clique para redirecioná-la ao nosso código.';b.textContent='Redirecionar a chamada ▸';}});})();</script>
+  </div>
+</section>
+
+<!-- 09 o patcher -->
+<section class="reveal">
+  <div class="wrap">
+    <div class="step-no">09 · O PATCHER</div>
+    <h2>Quem monta a imagem</h2>
+    <p>Um programinha em Rust (host) faz tudo de forma segura e repetível — e <b>nunca</b> distribui o firmware da Elgato (você fornece o seu):</p>
+    <ol class="steps">
+      <li><b>Detecta o alvo.</b> Confere magic, board 53, versão 1.0.3-222 e o <code>SHA-256</code> do payload. Se não for a build exata, recusa (os endereços são por-build).</li>
+      <li><b>Estende a imagem.</b> Preenche até <code>0x30088000</code> e anexa o stub Rust.</li>
+      <li><b>Redireciona o <code>BL</code>.</b> Recalcula os 4 bytes da chamada para apontar ao stub.</li>
+      <li><b>Corrige o cabeçalho.</b> Atualiza o <code>payload_size</code>. (O checksum é soma trivial; a assinatura Ed25519 fica inválida — daí o bypass.)</li>
+    </ol>
+    <div class="note">Há duas estratégias: <b>nop-disable</b> (troca o <code>bl</code> por <code>nop; nop</code>, sem código novo — simples, mas reconecta mesmo saudável) e <b>detour</b> (o stub acima, conserto correto). Um <code>verify</code> confere que só mudaram o <code>BL</code> e o tamanho no header.</div>
+  </div>
+</section>
+
+<!-- 10 o bypass -->
+<section class="reveal">
+  <div class="wrap">
+    <div class="step-no">10 · O BYPASS</div>
+    <h2>Fazer a luz aceitar — pela rede</h2>
+    <p>A imagem patchada não é validamente assinada (não temos a chave privada). Mas o verificador é <b>código na RAM</b>, e o firmware expõe <code>/elgato/uart</code>, que injeta comandos AT — inclusive <code>ATSE</code>, que <b>escreve memória</b>. Então neutralizamos o verificador por HTTP, sem encostar na placa:</p>
+    <div class="card" style="margin-top:4px">
+      <div class="muted mono" style="font-size:.82rem">FUN_3004a1b0 — o verificador Ed25519 (0 = válido)</div>
+      <div class="bytes" id="vbytes" style="margin-top:10px">
+        <div class="byte">f0</div><div class="byte">b5</div><div class="byte">1f</div><div class="byte">46</div>
+      </div>
+      <div class="controls"><button class="btn primary" id="pokebtn">POST /elgato/uart → ATSE poke ▸</button></div>
+      <div class="decode-out" id="pokeout"><span class="muted">Entrada original: <code>push {...}</code>. Vamos trocá-la por “retorne 0 sempre”.</span></div>
+    </div>
+    <div class="note warn">Os pinos <b>UART físicos</b> só servem de recuperação se brickar. O bypass em si é <b>HTTP</b>. E o poke é volátil: some no próximo boot — então a gravação OTA tem que acontecer na mesma sessão.</div>
+    <script>(function(){var b=document.getElementById('pokebtn'),box=document.getElementById('vbytes'),out=document.getElementById('pokeout');b.addEventListener('click',function(){var nv=['00','20','70','47'];[].forEach.call(box.children,function(el,i){el.classList.add('on');el.firstChild.textContent=nv[i];});out.innerHTML='<span class="pill">ATSE=3004A1B0[47702000]</span><span class="arrow"> ⟶ </span><span class="pill" style="border-color:var(--good);color:var(--good)">movs r0,#0; bx lr</span><div style="margin-top:10px;font-family:var(--body)" class="muted">O verificador passa a <b>retornar 0 (válido)</b> para qualquer imagem. Agora o OTA aceita a nossa.</div>';b.disabled=true;});})();</script>
+  </div>
+</section>
+
+<!-- 11 validar -->
+<section class="reveal">
+  <div class="wrap">
+    <div class="step-no">11 · VALIDAR SEM RISCO</div>
+    <h2>Provar que funciona antes de gravar</h2>
+    <p>Antes de chegar perto da luz, a gente <b>emula</b> o stub num Unicorn Engine: carrega nosso código, finge as funções do firmware e observa o que ele chama nos dois cenários. Rode a emulação:</p>
+    <div class="controls"><button class="btn primary" id="emubtn">▸ Rodar emulação</button></div>
+    <div class="kgrid" id="emugrid" style="opacity:.35">
+      <div class="kcard"><div class="cap">link CAÍDO</div><div class="big" id="emudown">—</div><div class="cap">esperado: re-armar</div></div>
+      <div class="kcard"><div class="cap">link CONECTADO</div><div class="big" id="emuup">—</div><div class="cap">esperado: desabilitar</div></div>
+    </div>
+    <div class="note good" id="emunote" style="display:none">✓ Validado por emulação: re-arma quando caído, desabilita quando conectado. A lógica em Rust compila para Thumb correto e se comporta como deve — sem nunca ter tocado no hardware.</div>
+    <script>(function(){var b=document.getElementById('emubtn'),g=document.getElementById('emugrid'),d=document.getElementById('emudown'),u=document.getElementById('emuup'),n=document.getElementById('emunote'),r=matchMedia('(prefers-reduced-motion:reduce)').matches;b.addEventListener('click',function(){g.style.opacity='1';var seq=[['CONECTADO?',''],['relógio',''],['ARM_TIMER ✓','good']];var seq2=[['CONECTADO?',''],['DISABLE ✓','good']];var i=0;function step(){if(i<seq.length){d.textContent=seq[i][0];d.style.color=seq[i][1]?'var(--good)':'var(--ink)';}if(i<seq2.length){u.textContent=seq2[i][0];u.style.color=seq2[i][1]?'var(--good)':'var(--ink)';}i++;if(i<=Math.max(seq.length,seq2.length)){setTimeout(step,r?0:500);}else{d.textContent='ARM_TIMER';u.textContent='DISABLE';d.style.color='var(--good)';u.style.color='var(--good)';n.style.display='';}}step();b.disabled=true;});})();</script>
+  </div>
+</section>
+
 </main>
 
-<footer>
+<footer
   <div class="wrap">
     Caso real: Elgato Key Light (RTL8195A, firmware 1.0.3-222). Endereços e bytes extraídos por engenharia reversa com Ghidra. Página didática — não é material da Elgato.
   </div>
