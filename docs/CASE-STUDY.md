@@ -84,6 +84,27 @@ t= 20000  fired again? False
 Run it all with `emulator/run_case_study.sh`. This is the pre-flash confidence: the real
 machine code, the real divergence, before ever writing to the light.
 
+## Hardware reproduction: honest limits
+
+We tried to force the bug on the real light by toggling its AP (via a ZTE router helper),
+with a wired observer so access never dropped. Result: a clean AP outage — even **6 minutes**
+— **always self-recovered** (~14-20 s after the AP returned). The Realtek SDK auto-reconnect
+keeps retrying indefinitely for a simple beacon loss, so the one-shot app path is never the
+deciding factor in that case.
+
+So the "never reconnects until power-cycle" symptom is **not** a generic disconnect: it is a
+specific, intermittent condition on this router (a particular deauth reason / group-rekey
+failure / associate-then-drop) that reaches the app's one-shot reconnect path when the SDK
+layer has disengaged. It can't be forced cleanly from software (it would need Wi-Fi frame
+injection or the exact failing event).
+
+Consequences for validation:
+- The **emulator** (running the real machine code of the exact failing path) stays the
+  rigorous proof that the original gives up and the patch re-arms.
+- **Hardware validation is long-term, not on-demand:** leave `kl-tool watch` running for days
+  and capture a real drop-that-doesn't-recover before the patch; after flashing, the same
+  wild event should self-recover.
+
 ## From emulation to hardware
 
 - `kl-patcher` produces the patched image; the detour carries a `KLFX` marker the patcher

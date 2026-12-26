@@ -77,8 +77,11 @@ cargo run -p kl-tool -- watch --host <ip> --minutes 10
 ```
 Then, on your router, **turn the light's AP/SSID off for ~2 minutes, then back on.**
 
-- **Unpatched firmware:** after the AP returns, the light stays `DOWN` (needs a power cycle)
-  → the one-shot bug, reproduced on hardware.
+- **Reality check (measured):** a clean AP outage — even 6 minutes — **self-recovers** on
+  this firmware (the SDK auto-reconnect keeps trying). So a simple toggle does NOT reproduce
+  the bug; the real "never reconnects" case is an intermittent, router-specific failure.
+- **Long-term validator instead:** leave `watch` running for days to catch a real
+  drop-that-doesn't-recover before the patch; after flashing, the same event should recover.
 - **Patched firmware (after flashing):** the same test ends `UP` → the fix is validated on
   hardware.
 
