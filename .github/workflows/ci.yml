@@ -46,15 +46,13 @@ jobs:
       - name: Clippy (stub)
         working-directory: firmware-fix
         run: cargo clippy --release -- -D warnings
-      - name: Build stub (default + validate variant)
+      - name: Build stub
         working-directory: firmware-fix
-        run: |
-          cargo build --release
-          cargo build --release --features validate
-      - name: Extract + emulate (proves the fix logic)
+        run: cargo build --release
+      - name: Extract + emulate (proves the fix)
         run: |
           OBJCOPY="$(find ~/.rustup -name llvm-objcopy | head -1)"
           REL=firmware-fix/target/thumbv7m-none-eabi/release
-          "$OBJCOPY" -O binary "$REL/kl-firmware-fix" "$REL/kl-firmware-fix-validate.bin"
+          "$OBJCOPY" -O binary "$REL/kl-firmware-fix" firmware-fix/stub.bin
           python3 -m pip install --quiet -r validate/requirements.txt
-          python3 validate/emulate.py "$REL/kl-firmware-fix-validate.bin"
+          python3 validate/emulate.py firmware-fix/stub.bin

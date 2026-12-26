@@ -155,6 +155,12 @@ fn cmd_patch(
             if stub_bytes.is_empty() {
                 bail!("empty stub");
             }
+            if !stub_bytes.windows(4).any(|w| w == b"KLFX") && !force {
+                bail!(
+                    "stub is missing the KLFX marker — rebuild it with \
+                     `cd firmware-fix && cargo build --release` and objcopy to stub.bin"
+                );
+            }
             // where the stub must sit (payload offset) so it lands at STUB_BASE
             let stub_payload_off =
                 Target::SDRAM_PAYLOAD_OFF + (Target::STUB_BASE - Target::SDRAM_BASE) as usize;

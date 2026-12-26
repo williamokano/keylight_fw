@@ -23,10 +23,8 @@ echo "==> [4/5] applying the patch (detour) and verifying"
 ./target/release/kl-patcher patch "$FW" -o "$OUTDIR/keylight-patched.bin" --strategy detour --stub firmware-fix/stub.bin
 ./target/release/kl-patcher verify "$FW" "$OUTDIR/keylight-patched.bin"
 
-echo "==> [5/5] validating the fix LOGIC by emulation"
-( cd firmware-fix && cargo build --release --features validate )
-"$OBJCOPY" -O binary "$REL/kl-firmware-fix" "$REL/kl-firmware-fix-validate.bin"
-python3 validate/emulate.py "$REL/kl-firmware-fix-validate.bin"
+echo "==> [5/5] validating the fix by emulation (the real stub)"
+python3 validate/emulate.py firmware-fix/stub.bin
 
 echo "==> OK. Patched image at $OUTDIR/keylight-patched.bin"
 echo "    (flashing needs the signature bypass — see docs/FLASHING.md)"

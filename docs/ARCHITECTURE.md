@@ -41,9 +41,11 @@ until a power cycle.
 ## The fix
 
 We change the target of the `bl` at `0x30000434` (which called `FUN_30000346`, disable) to
-our `reconnect_followup`, appended at `0x30088000`. It decides: re-arm while down, disable
-once the link is back. Because the site is already a *call*, there is no cave and no
-jump-back — only the `BL` target changes (4 bytes) and the image grows by ~16 bytes.
+our `reconnect_followup`, appended at `0x30088000`. It reads the link state directly from the
+lwip netif — `netif = *(u32*)0x300010ac; connected = netif != 0 && *(u32*)(netif + 4) != 0`
+(the IPv4 address, non-zero once associated and DHCP-done) — then re-arms the timer while
+down and disables it once connected. Because the site is already a *call*, there is no cave
+and no jump-back: only the `BL` target changes (4 bytes) and the image grows by ~72 bytes.
 
 ## Components
 
@@ -52,7 +54,7 @@ jump-back — only the `BL` target changes (4 bytes) and the image grows by ~16 
   (`| 1` for the Thumb bit). No libc/SDK linked.
 - `link.x`: places `.text` at `0x30088000`.
 - `.cargo/config.toml`: target `thumbv7m-none-eabi`.
-- feature `validate`: points `ADDR_WIFI_IS_CONNECTED` at a sentinel for the emulator.
+- carries a `KLFX` marker so the patcher can confirm the real fix was appended.
 - extraction: `llvm-objcopy -O binary` → `stub.bin`.
 
 ### `crates/kl-patcher/` — the patcher (host)
@@ -71,8 +73,8 @@ jump-back — only the `BL` target changes (4 bytes) and the image grows by ~16 
   `bypass` (poke the verifier — dry-run), `flash` (OTA — dry-run/guarded).
 
 ### `validate/` — emulation
-- `emulate.py`: Unicorn loads the stub, hooks the 4 firmware functions and checks both
-  branches (down → `ARM_TIMER`; connected → `DISABLE`).
+- `emulate.py`: Unicorn loads the real stub, fakes the timer helpers and sets up the netif
+  global for both link states, checking both branches (down → `ARM_TIMER`; up → `DISABLE`).
 
 ### `scripts/` — RE (Ghidra headless)
 - `recon_decomp.java`, `decomp_addrs.java`, `dump_asm.java`: used with `ARM:LE:32:Cortex` +
@@ -88,12 +90,12 @@ jump-back — only the `BL` target changes (4 bytes) and the image grows by ~16 
 | SDRAM base | `0x30000000` (offset `0x22B60`) | `elgato.rs` |
 | patch site | `0x30000434` (payload `0x22F94`), bytes `ff f7 87 ff` | `elgato.rs` |
 | stub base | `0x30088000` | `link.x` + `elgato.rs` |
+| netif pointer global | `0x300010ac` (IPv4 at `+4`) | `firmware-fix/src/main.rs` |
 | verifier | `FUN_3004a1b0` @ `0x3004a1b0`, entry `f0 b5 1f 46` | `kl-tool` / `docs/FLASHING.md` |
 
 These addresses are **per-build**. For another firmware version, redo the RE.
 
 ## Open items
 
-- `ADDR_WIFI_IS_CONNECTED` (link status) — while `0`, the stub is a safe passthrough.
-- `POST /elgato/uart` body format on RTL8195A and the semantics of `ATSC`.
-- Confirm SDRAM region loading at boot (that appended bytes map at `0x30088000`).
+- `POST /elgato/uart` body format on RTL8195A and the semantics of `ATSC` (for flashing).
+- Confirm SDRAM region loading at boot (that appended bytes map at `0x30088000`) on real HW.

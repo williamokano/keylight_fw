@@ -9,11 +9,6 @@ description = "Thumb-2 (no_std) stub that fixes the Elgato Key Light 1.0.3-222 W
 name = "kl-firmware-fix"
 path = "src/main.rs"
 
-[features]
-# Validation-only variant: points ADDR_WIFI_IS_CONNECTED at a sentinel address the
-# emulator (validate/emulate.py) hooks, exercising both branches.
-validate = []
-
 [profile.release]
 opt-level = "z"     # smallest
 lto = true

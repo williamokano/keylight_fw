@@ -40,6 +40,11 @@ The Realtek SDK loop (in ROM) also has a finite retry count and gives up.
 
 Patch site: `bl 0x30000346` at `0x30000434` (payload off `0x22F94`, bytes `ff f7 87 ff`).
 
+Link-state signal for the fix: the app keeps the lwip netif pointer in the global
+`_DAT_300010ac` (`0x300010ac`); the trivial accessor `FUN_3001394a(netif)` returns
+`netif + 4`, i.e. the IPv4 address. `FUN_30000fbc` treats an all-zero IP as "AUTOIP"
+(no DHCP). So `connected := *(u32*)0x300010ac != 0 && *(u32*)(netif+4) != 0`.
+
 ## 4. The signature verifier and the bypass
 
 - `/elgato/uart` exists → HTTP→AT-console bridge.
@@ -58,9 +63,6 @@ Patch site: `bl 0x30000346` at `0x30000434` (payload off `0x22F94`, bytes `ff f7
 
 ## RE to-do
 
-- **`wifi_is_connected_to_ap`** (or a global link-status flag): needed for the correct
-  `detour` fix. Look near `GET WIFI CONNECTING OPTION` / `dxWiFi_ConnectWithSSID`, or the
-  standard Ameba SDK API.
-- Exact `POST /elgato/uart` body format and what `ATSC` does.
+- Exact `POST /elgato/uart` body format and what `ATSC` does (for the flashing path).
 - How the SDRAM region (`0x30000000`) is loaded at boot (to confirm that bytes appended to
   the image are actually mapped at `0x30088000` at runtime).

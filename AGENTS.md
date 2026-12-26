@@ -71,6 +71,6 @@ stub for `thumbv7m-none-eabi`, and runs the emulation validator (which needs no 
 
 ## Open work
 
-- Locate the link-status function for `ADDR_WIFI_IS_CONNECTED` (detour's correct fix).
 - Confirm the `POST /elgato/uart` body format on RTL8195A and the semantics of `ATSC`.
 - Confirm how the SDRAM region is loaded at boot (that appended bytes map at `0x30088000`).
+- Bench-validate the bypass + OTA on real hardware before removing the flash guard.

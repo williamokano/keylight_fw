@@ -12,13 +12,7 @@ import ghidra.util.task.ConsoleTaskMonitor;
 
 public class decomp_addrs extends GhidraScript {
     public void run() throws Exception {
-        long[] addrs = {
-            0x30000380L, // re-arma timer reconnect (handler job 0x1b, campo==4)
-            0x3000037eL, // re-arma timer reboot (handler job 1, campo==4)
-            0x300000beL, // post de job (type,field,data)
-            0x3000062eL, // le campo do job
-            0x30000064L  // handler de disconnect/evento?
-        };
+        long[] addrs = { 0x3001394aL, 0x30013946L, 0x30013a34L, 0x3001394eL, 0x30013952L };
         ConsoleTaskMonitor mon = new ConsoleTaskMonitor();
         Options opt = currentProgram.getOptions("Analyzers");
         try { opt.setBoolean("ARM Aggressive Instruction Finder", true); } catch (Exception e) {}

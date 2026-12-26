@@ -48,10 +48,10 @@ Two patcher strategies:
   extension. Self-healing, but may reconnect even when healthy (no link check).
   Deterministic output (fixed checksum).
 - **`detour`** — appends the Rust stub at the end of the image (at `0x30088000`) and
-  redirects the call to it. This is the "correct" fix. It needs the address of the
-  link-status function (`ADDR_WIFI_IS_CONNECTED` in `firmware-fix/src/main.rs`) — **not yet
-  located in the RE**; while it is `0`, the stub compiles to a safe passthrough (identical
-  to the original).
+  redirects the call to it. This is the complete, production fix: the stub reads the link
+  state straight from the lwip netif (`*(*0x300010ac + 4)`, the IPv4 address — non-zero once
+  associated and DHCP-done), re-arms while down, and disables once connected. The patcher
+  checks the stub carries the `KLFX` marker so a stale/empty stub can't be shipped.
 
 ## Dependencies
 
@@ -102,9 +102,9 @@ light to accept it you must **neutralize the verifier** — over HTTP, via `POST
 | piece | status |
 |---|---|
 | detect + patch + verify | ✅ works, tested on the real firmware |
-| emulation validation | ✅ proves both branches of the logic |
+| the fix (detour + link-state gate) | ✅ complete — reads the lwip netif IP, no placeholder |
+| emulation validation | ✅ proves both branches against the real stub |
 | `probe` against the light | ✅ tested on the real light |
-| `wifi_is_connected` address | ⏳ RE pending (stub is a passthrough until then) |
 | signature bypass + flashing | ⚠️ experimental, dry-run (untested on HW) |
 
 MIT licensed (covers only our code, not the Elgato firmware).
