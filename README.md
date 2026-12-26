@@ -73,6 +73,9 @@ Crates used: **clap** (CLI), **sha2** (hashing), **anyhow** (errors), **serde/se
 
 ## Usage
 
+Long-running steps show a progress bar when run in a terminal (`build.sh` and
+`emulator/run_case_study.sh` show per-step bars; `kl-tool dump` shows a live bar with ETA).
+
 ```bash
 # full pipeline (build, patch, verify, validate by emulation)
 ./build.sh /path/to/Firmware_Key_Light.bin

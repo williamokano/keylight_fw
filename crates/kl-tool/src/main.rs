@@ -10,6 +10,7 @@
 //! Have the UART recovery wiring ready before using --yes.
 
 mod http;
+mod progress;
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
@@ -181,6 +182,9 @@ fn cmd_dump(host: &str, start: &str, len: u64, out: &std::path::Path, yes: bool)
         .append(true)
         .open(out)?;
     let mut parse_failures = 0u32;
+    let mut first_fail: Option<String> = None;
+    let mut bar = progress::Bar::new(words, "dump");
+    bar.update(done_words);
     for w in done_words..words {
         let addr = start.wrapping_add((w * 4) as u32);
         let r = http::request(
@@ -194,25 +198,22 @@ fn cmd_dump(host: &str, start: &str, len: u64, out: &std::path::Path, yes: bool)
             Some(v) => f.write_all(&v.to_le_bytes())?,
             None => {
                 parse_failures += 1;
-                if parse_failures <= 3 {
-                    eprintln!(
-                        "could not parse word @0x{addr:08x}; raw response: {}",
-                        body.trim()
-                    );
+                if first_fail.is_none() {
+                    first_fail = Some(body.trim().to_string());
                 }
                 f.write_all(&0u32.to_le_bytes())?; // keep alignment; mark as zero
             }
         }
-        if (w - done_words) % 256 == 0 {
-            print!("\r  0x{addr:08x}  ({}/{} words)", w + 1, words);
-            std::io::stdout().flush().ok();
-        }
+        bar.update(w + 1);
     }
-    println!("\ndone. wrote {}", out.display());
+    bar.finish();
+    println!("done. wrote {}", out.display());
     if parse_failures > 0 {
         println!("WARNING: {parse_failures} words could not be parsed (written as 0).");
-        println!("The /elgato/uart response format may differ — inspect a raw response and");
-        println!("adjust parse_word() in kl-tool.");
+        if let Some(sample) = first_fail {
+            println!("first unparsed response: {sample}");
+        }
+        println!("The /elgato/uart response format may differ — adjust parse_word() in kl-tool.");
     }
     Ok(())
 }
