@@ -16,6 +16,9 @@ Living checklist. For the full picture see `README.md` and `docs/`.
       one-shot bug on the original image and validates the fix on the patched image.
 - [x] `kl-tool dump` (ATSD over HTTP) — EXPERIMENTAL; confirmed on HW that /elgato/uart has no
       HTTP return channel (reads come back empty), so memory read-back needs UART/SWD.
+- [x] `kl-tool provision` (switch Wi-Fi via the setup-page AES scheme) — PROVEN on hardware
+      (HTTP 200, reboot, rejoined on the new SSID). PUT works in-place (no setup/AP mode).
+- [x] `kl-tool watch` (reachability transitions) for the AP-toggle hardware bug test.
 - [x] `kl-tool selftest` (regression probe of all endpoints) + `kl-tool disconnect` (ATWD
       force-disconnect, real-hardware fix validator). docs/RUNBOOK.md added.
 - [x] Signature verifier `FUN_3004a1b0` + HTTP bypass path (`/elgato/uart` + `ATSE`).

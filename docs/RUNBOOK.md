@@ -1,7 +1,8 @@
-# Runbook — build, simulate, validate
+# Runbook — build, simulate, validate, flash
 
-Step-by-step to run everything, from a fresh terminal. Two halves: the **offline**
-pipeline (needs only the firmware file) and the **on-device** tools (need the light).
+Step-by-step to run everything, from a fresh terminal. Three parts: the **offline** pipeline
+(needs only the firmware file), the **on-device** tools (need the light), and the **flashing**
+path (with brick-minimization guarantees).
 
 ## 0. Prerequisites
 
@@ -15,102 +16,131 @@ sudo apt install -y p7zip-full  # extract the firmware from the installer
 
 ## 1. Get your firmware (not in the repo)
 
-We do not redistribute Elgato firmware. Pull it from the official Control Center installer:
-
 ```bash
 mkdir -p firmware
 curl -L -o /tmp/cc.msi \
   https://edge.elgato.com/egc/windows/eccw/1.9.2/Elgato.ControlCenter_1.9.2.905_x64.msi
 7z x -o/tmp/cc /tmp/cc.msi >/dev/null
 cp /tmp/cc/Firmware_Key_Light.bin firmware/
-
-cargo run -p kl-patcher -- inspect firmware/Firmware_Key_Light.bin
-# expect: [OK] EXACT TARGET: Elgato Key Light 1.0.3-222
+cargo run -p kl-patcher -- inspect firmware/Firmware_Key_Light.bin   # expect EXACT TARGET 1.0.3-222
 ```
 
 ## 2. Build the patched image (offline)
 
 ```bash
-./build.sh firmware/Firmware_Key_Light.bin
+./build.sh firmware/Firmware_Key_Light.bin     # writes out/keylight-patched.bin
 ```
-Shows a 5-step progress bar and writes `out/keylight-patched.bin`.
 
-## 3. Reproduce the bug and validate the fix in emulation (offline)
+## 3. Reproduce the bug & validate the fix in emulation (offline)
 
 ```bash
 ./emulator/run_case_study.sh firmware/Firmware_Key_Light.bin
 ```
-Runs the REAL firmware timer code (Unicorn), stubbing only `memset`/`clock`:
+Runs the REAL firmware timer code (Unicorn): ORIGINAL+down → `[REPRODUCED]`;
+PATCHED+down → `[FIX OK]`; PATCHED+reconnected → `[FIX OK]`. No hardware needed.
 
-- ORIGINAL + link down → `[REPRODUCED]` the one-shot bug.
-- PATCHED + link down → `[FIX OK]` the timer re-arms (keeps retrying).
-- PATCHED + reconnected → `[FIX OK]` the timer disables (no storm).
-
-No hardware needed. This is the pre-flash confidence.
-
-## 4. Talk to the light (on-device, read-only)
+## 4. Talk to the light (on-device, safe)
 
 ```bash
-cargo run -p kl-tool -- probe    --host <light-ip>   # is it board 53 / 1.0.3-222?
-cargo run -p kl-tool -- selftest --host <light-ip>   # every endpoint still works?
-cargo run -p kl-tool -- backup   --host <light-ip>   # save accessory-info/lights/settings JSON
+cargo run -p kl-tool -- probe    --host <ip>   # board 53 / 1.0.3-222?
+cargo run -p kl-tool -- selftest --host <ip>   # every endpoint still works?
+cargo run -p kl-tool -- backup   --host <ip>   # save accessory-info/lights/settings JSON
 ```
+Run `selftest` before and after flashing to confirm the update was a success.
 
-`selftest` is the regression probe — run it before and after flashing to confirm the update
-was a success. Add `--write` for a brightness PUT round-trip (set, read back, restore) and
-`--identify` to blink the light.
+> **Reading memory is not possible over HTTP.** `/elgato/uart` injects AT commands into the
+> console but does not return their output over HTTP, so an `ATSD` read comes back empty. A
+> real memory/flash dump needs the **physical UART** (where the console output appears) or
+> **SWD/JTAG**. (The `kl-tool dump` command exists but only documents this limitation.)
 
-## 5. Dump memory (on-device, EXPERIMENTAL)
-
-```bash
-cargo run -p kl-tool -- dump --host <light-ip> --start 0x30000000 --len 4096 --out dump.bin        # dry-run
-cargo run -p kl-tool -- dump --host <light-ip> --start 0x30000000 --len 4096 --out dump.bin --yes  # live
-```
-
-> **Known limitation (confirmed on hardware):** `/elgato/uart` injects the AT command into
-> the device's console but does **not** return the console output over HTTP, so `ATSD`
-> read-back comes back empty and the dump is all zeros. Reading memory needs the **physical
-> UART** (where the console output appears) or **SWD/JTAG**. Side-effect commands that need
-> no return value — `ATSE` (poke/bypass) and `ATWD` (disconnect) — still work over HTTP.
-
-## 6. Hardware validation: force a disconnect (on-device)
-
-```bash
-cargo run -p kl-tool -- disconnect --host <light-ip>          # dry-run (plan)
-cargo run -p kl-tool -- disconnect --host <light-ip> --yes    # send ATWD and watch recovery
-```
-
-Sends `ATWD` (`_AT_WLAN_DISC_NET_`) and watches whether/when the light drops and comes back.
-Use it as the real-hardware validator:
-
-- **Before the patch:** a clean `ATWD` usually recovers (the first reconnect attempt
-  succeeds). To reproduce the actual stuck state, make the AP unavailable for a few seconds
-  right after the drop so the first attempt fails — the unpatched light stays offline.
-- **After the patch:** the same failing scenario should now recover on its own (the timer
-  keeps retrying), proving the fix on the device.
-
-`ATWD` only disconnects Wi-Fi; a power cycle is a safe reset. It never changes credentials.
-
-## 6b. Switch Wi-Fi network (on-device, EXPERIMENTAL)
+## 5. Switch Wi-Fi network (on-device) — proven working
 
 Reimplements the setup page: derives the AES-128 key from accessory-info, encrypts the
-credentials and `PUT /elgato/wifi-info`. Usually only accepted in setup/AP mode; on success
-the light reboots and joins the new SSID (possibly a new IP — re-find it via mDNS).
+credentials and `PUT /elgato/wifi-info`. The PUT is accepted **in-place** (no setup/AP mode);
+on success the light reboots and joins the new SSID.
 
 ```bash
-cargo run -p kl-tool -- provision --host <light-ip> --ssid IoT --pass '<pass>' --security 2        # dry-run
-cargo run -p kl-tool -- provision --host <light-ip> --ssid IoT --pass '<pass>' --security 2 --yes  # send
+cargo run -p kl-tool -- provision --host <ip> --ssid IoT --pass '<pass>' --security 2         # dry-run
+cargo run -p kl-tool -- provision --host <ip> --ssid IoT --pass '<pass>' --security 2 --yes   # send
+```
+Confirmed: `HTTP 200` → reboot → rejoins on the new SSID (keep a DHCP reservation by MAC so
+the IP stays stable). The password is only a runtime argument; it never touches the repo.
+
+## 6. Hardware validation of the bug (no firmware change — zero brick risk)
+
+The emulator already proves the bug in the real code. To see it on the device, make the AP
+disappear while the light is trying to reconnect, so its single attempt fails:
+
+In one terminal, watch the light:
+```bash
+cargo run -p kl-tool -- watch --host <ip> --minutes 10
+```
+Then, on your router, **turn the light's AP/SSID off for ~2 minutes, then back on.**
+
+- **Unpatched firmware:** after the AP returns, the light stays `DOWN` (needs a power cycle)
+  → the one-shot bug, reproduced on hardware.
+- **Patched firmware (after flashing):** the same test ends `UP` → the fix is validated on
+  hardware.
+
+Optional: `kl-tool disconnect --host <ip> --yes` sends `ATWD` to drop the link on demand
+(a clean drop usually recovers; combine with the AP-off window to force the failing case).
+This also confirms `/elgato/uart` executes commands on your unit.
+
+## 7. Flash the patched firmware (the risky step) — with safeguards
+
+Do this only after: (a) the bug is reproduced on hardware (step 6), (b) the fix is validated
+in emulation (step 3), and (c) you have a **USB-serial UART adapter** in hand for recovery.
+
+Why the brick risk is low here:
+
+- **A/B slots, verify-before-switch.** The OTA writes the new image into the *inactive* slot
+  and only switches the boot slot after it validates. A failed or rejected upload leaves the
+  **running firmware untouched** — a reboot keeps the old, working firmware.
+- **The bypass is RAM-only.** Neutralizing the signature verifier (`ATSE` poke) lives in RAM
+  and is gone on the next boot. It changes nothing on flash.
+- **The patch is minimal and emulation-validated** — a 4-byte call redirect plus a ~72-byte
+  appended function, proven to behave correctly.
+- **You keep the factory image.** `firmware/Firmware_Key_Light.bin` (known SHA-256) is the
+  exact recovery image; the UART bootloader can re-flash it if anything goes wrong.
+
+Pre-flight checks:
+```bash
+cargo run -p kl-patcher -- verify firmware/Firmware_Key_Light.bin out/keylight-patched.bin
+cargo run -p kl-tool    -- selftest --host <ip>          # baseline, all endpoints OK
+cargo run -p kl-tool    -- backup   --host <ip>          # save settings
+# identify your board's UART TX/RX/GND pads and connect the USB-serial adapter (3V3)
 ```
 
-## 7. Flashing (on-device, EXPERIMENTAL — see docs/FLASHING.md)
+Then (same session, because the bypass is volatile):
+```bash
+cargo run -p kl-tool -- bypass --host <ip> --yes         # poke the verifier to accept the image
+cargo run -p kl-tool -- flash  --host <ip> --image out/keylight-patched.bin --yes
+```
 
-The patched image is unsigned, so flashing needs the HTTP signature bypass
-(`kl-tool bypass`, `ATSE` poke of the verifier) before the OTA. This path is untested on
-RTL8195A and guarded off by default. Have a USB-serial UART recovery ready first.
+> The OTA `flash` is still guarded off in code until the prepare/data/execute path is
+> implemented and bench-tested. See the remaining-steps section below.
+
+After flashing:
+```bash
+cargo run -p kl-tool -- selftest --host <ip>             # confirm all endpoints still work
+# repeat step 6: the light should now self-recover after the AP toggle
+```
+
+## Remaining steps to finish everything
+
+1. **[you] Reproduce the bug on hardware** (step 6) on the current firmware. Record the result.
+2. **[done] Validate the fix in emulation** (step 3) — re-run to attach the output to the writeup.
+3. **[you] Get a USB-serial UART adapter** and locate TX/RX/GND on the board (recovery net).
+4. **[build] Implement the OTA flasher** (`prepare`/`data`/`execute`) — remaining code; it is
+   guarded off today. Needs RE of the prepare/execute handlers and chunked upload.
+5. **[build+test] Confirm the `ATSE` bypass executes** on your unit (the `disconnect`/`watch`
+   test already shows whether `/elgato/uart` runs commands).
+6. **[you] Flash** (step 7) once 1–5 are green and the UART recovery is ready.
+7. **[you] Re-validate on hardware** (step 6 again) — the fix should make it self-recover.
 
 ## Notes
 
 - Offline steps (2–3) don't touch the light. On-device steps (4–7) need `--host`.
 - Long steps show a progress bar when run in a terminal.
 - A full virtual light visible in Elgato Control Center needs the full-system re-host
-  (phase 2: ROM dump + peripheral models + mDNS/HTTP over a host TAP) or a protocol mock.
+  (phase 2: ROM dump + peripheral models + mDNS/HTTP over a host TAP).

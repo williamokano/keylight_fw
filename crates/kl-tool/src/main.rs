@@ -7,6 +7,7 @@
 //! dump   : read device memory via ATSD over HTTP (EXPERIMENTAL; no HTTP return channel).
 //! selftest: check every endpoint still works (regression probe).
 //! disconnect: force a Wi-Fi disconnect (ATWD) and watch recovery (hardware validator).
+//! watch   : log reachability up/down transitions (for the AP-toggle hardware test).
 //! provision: switch Wi-Fi network the way the setup page does (AES-128-CBC + /elgato/wifi-info).
 //!
 //! WARNING: bypass and flash are untested on RTL8195A hardware. Dry-run is the default.
@@ -113,9 +114,17 @@ enum Cmd {
         #[arg(long)]
         yes: bool,
     },
+    /// Watch reachability over time and log up/down transitions (no commands sent).
+    /// Use it while you toggle the AP to test whether the light self-recovers.
+    Watch {
+        #[arg(long, default_value = "192.168.178.51")]
+        host: String,
+        #[arg(long, default_value_t = 10)]
+        minutes: u64,
+    },
     /// Provision a new Wi-Fi network the way the setup page does: AES-128-CBC encrypt the
     /// credentials (key derived from accessory-info) and PUT /elgato/wifi-info. Dry-run
-    /// without --yes. Usually only accepted in setup/AP mode; the light reboots on success.
+    /// without --yes. The PUT works in-place (no setup/AP mode needed); the light reboots.
     Provision {
         #[arg(long, default_value = "192.168.178.51")]
         host: String,
@@ -192,6 +201,7 @@ fn main() -> Result<()> {
             identify,
         } => cmd_selftest(&host, write, identify),
         Cmd::Disconnect { host, watch, yes } => cmd_disconnect(&host, watch, yes),
+        Cmd::Watch { host, minutes } => cmd_watch(&host, minutes),
         Cmd::Provision {
             host,
             ssid,
@@ -220,6 +230,36 @@ fn provision_key(build: u64, board: u64) -> [u8; 16] {
 
 fn json_escape(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+fn cmd_watch(host: &str, minutes: u64) -> Result<()> {
+    println!("=== WATCH {host} for {minutes} min (no commands sent) ===");
+    println!("Toggle the AP off, wait, then on; see whether the light comes back by itself.");
+    println!("Ctrl-C to stop.\n");
+    let start = std::time::Instant::now();
+    let limit = std::time::Duration::from_secs(minutes * 60);
+    let mut last = http::reachable(host, 2);
+    let mut down_since: Option<u64> = None;
+    println!("t=0      start: {}", if last { "UP" } else { "DOWN" });
+    while start.elapsed() < limit {
+        let up = http::reachable(host, 2);
+        let t = start.elapsed().as_secs();
+        if last && !up {
+            down_since = Some(t);
+            println!("t={t:<5}  DOWN");
+        } else if !last && up {
+            let dur = down_since.map(|d| t - d).unwrap_or(0);
+            println!("t={t:<5}  UP  (was down ~{dur}s, self-recovered)");
+            down_since = None;
+        }
+        last = up;
+        std::thread::sleep(std::time::Duration::from_secs(3));
+    }
+    match down_since {
+        Some(d) => println!("\nstill DOWN at the end (down since t={d}s) — did NOT self-recover."),
+        None => println!("\nended UP."),
+    }
+    Ok(())
 }
 
 fn cmd_provision(host: &str, ssid: &str, pass: &str, security: u8, yes: bool) -> Result<()> {
