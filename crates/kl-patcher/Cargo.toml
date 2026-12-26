@@ -1,0 +1,15 @@
+[package]
+name = "kl-patcher"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Detecta a imagem alvo da Elgato Key Light, aplica a correção da reconexão (nop-disable ou detour), estende a imagem e corrige o cabeçalho."
+
+[[bin]]
+name = "kl-patcher"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4.5.23", features = ["derive"] }
+sha2 = "0.10.8"
+anyhow = "1.0.95"

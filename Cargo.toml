@@ -1,0 +1,11 @@
+# Workspace dos binários de HOST (rodam no seu PC).
+# O stub de firmware (firmware-fix/) é compilado para thumbv7m-none-eabi e fica FORA do workspace.
+[workspace]
+resolver = "2"
+members = ["crates/kl-patcher", "crates/kl-tool"]
+exclude = ["firmware-fix"]
+
+[workspace.package]
+edition = "2021"
+license = "MIT"
+version = "0.1.0"

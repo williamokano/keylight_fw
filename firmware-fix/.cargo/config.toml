@@ -1,0 +1,9 @@
+# Compila SEMPRE para o Cortex-M3 da Key Light, com nosso linker script.
+[build]
+target = "thumbv7m-none-eabi"
+
+[target.thumbv7m-none-eabi]
+rustflags = [
+  "-C", "link-arg=-Tlink.x",
+  "-C", "link-arg=--nmagic",
+]

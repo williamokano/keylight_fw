@@ -1,0 +1,16 @@
+[package]
+name = "kl-tool"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Fala com a Key Light pela rede: probe de compatibilidade, backup, bypass de assinatura (HTTP) e gravação (EXPERIMENTAL, dry-run por padrão)."
+
+[[bin]]
+name = "kl-tool"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4.5.23", features = ["derive"] }
+anyhow = "1.0.95"
+serde = { version = "1.0.217", features = ["derive"] }
+serde_json = "1.0.134"

@@ -1,0 +1,18 @@
+# NUNCA versionar o firmware da Elgato (não é nosso; público, mas não redistribuímos)
+firmware/*.bin
+*.bin
+!firmware-fix/**/*.bin    # (exceção: artefatos do nosso build, se houver)
+
+# Rust
+/target
+**/target
+Cargo.lock           # (workspace de libs+bins: manter? mantemos p/ reprodutibilidade dos bins)
+!/Cargo.lock
+
+# Ghidra / scratch
+*.rep
+*.gpr
+/scratch
+
+# backups de firmware gravados em campo (contêm imagem da luz do usuário)
+backups/
