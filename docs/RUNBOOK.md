@@ -91,6 +91,17 @@ Use it as the real-hardware validator:
 
 `ATWD` only disconnects Wi-Fi; a power cycle is a safe reset. It never changes credentials.
 
+## 6b. Switch Wi-Fi network (on-device, EXPERIMENTAL)
+
+Reimplements the setup page: derives the AES-128 key from accessory-info, encrypts the
+credentials and `PUT /elgato/wifi-info`. Usually only accepted in setup/AP mode; on success
+the light reboots and joins the new SSID (possibly a new IP — re-find it via mDNS).
+
+```bash
+cargo run -p kl-tool -- provision --host <light-ip> --ssid IoT --pass '<pass>' --security 2        # dry-run
+cargo run -p kl-tool -- provision --host <light-ip> --ssid IoT --pass '<pass>' --security 2 --yes  # send
+```
+
 ## 7. Flashing (on-device, EXPERIMENTAL — see docs/FLASHING.md)
 
 The patched image is unsigned, so flashing needs the HTTP signature bypass

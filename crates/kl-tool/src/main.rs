@@ -7,6 +7,7 @@
 //! dump   : read device memory via ATSD over HTTP (EXPERIMENTAL; no HTTP return channel).
 //! selftest: check every endpoint still works (regression probe).
 //! disconnect: force a Wi-Fi disconnect (ATWD) and watch recovery (hardware validator).
+//! provision: switch Wi-Fi network the way the setup page does (AES-128-CBC + /elgato/wifi-info).
 //!
 //! WARNING: bypass and flash are untested on RTL8195A hardware. Dry-run is the default.
 //! Have the UART recovery wiring ready before using --yes.
@@ -112,6 +113,22 @@ enum Cmd {
         #[arg(long)]
         yes: bool,
     },
+    /// Provision a new Wi-Fi network the way the setup page does: AES-128-CBC encrypt the
+    /// credentials (key derived from accessory-info) and PUT /elgato/wifi-info. Dry-run
+    /// without --yes. Usually only accepted in setup/AP mode; the light reboots on success.
+    Provision {
+        #[arg(long, default_value = "192.168.178.51")]
+        host: String,
+        #[arg(long)]
+        ssid: String,
+        #[arg(long, default_value = "")]
+        pass: String,
+        /// Security type: 0 = open, 2 = WPA/WPA2 Personal.
+        #[arg(long, default_value_t = 2)]
+        security: u8,
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 fn parse_hex_u32(s: &str) -> Result<u32> {
@@ -175,7 +192,99 @@ fn main() -> Result<()> {
             identify,
         } => cmd_selftest(&host, write, identify),
         Cmd::Disconnect { host, watch, yes } => cmd_disconnect(&host, watch, yes),
+        Cmd::Provision {
+            host,
+            ssid,
+            pass,
+            security,
+            yes,
+        } => cmd_provision(&host, &ssid, &pass, security, yes),
     }
+}
+
+/// Derive the setup-page AES-128 key from accessory-info fields (build + board).
+fn provision_key(build: u64, board: u64) -> [u8; 16] {
+    let bh = format!("{:04x}", build & 0xffff);
+    let oh = format!("{:04x}", board & 0xffff);
+    let build_lsb = format!("{}{}", &bh[2..], &bh[..2]);
+    let board_lsb = format!("{}{}", &oh[2..], &oh[..2]);
+    let keyhex = "4CB4btbtB0EADDEEEB2A038A31fwfw56"
+        .replace("btbt", &board_lsb)
+        .replace("fwfw", &build_lsb);
+    let mut k = [0u8; 16];
+    for i in 0..16 {
+        k[i] = u8::from_str_radix(&keyhex[i * 2..i * 2 + 2], 16).unwrap_or(0);
+    }
+    k
+}
+
+fn json_escape(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+fn cmd_provision(host: &str, ssid: &str, pass: &str, security: u8, yes: bool) -> Result<()> {
+    use aes::cipher::{block_padding::NoPadding, BlockEncryptMut, KeyIvInit};
+    const IV: [u8; 16] = [
+        0x04, 0x9f, 0x6f, 0x11, 0x49, 0xc6, 0xf8, 0x4b, 0x1b, 0x14, 0x91, 0x3c, 0x71, 0xe9, 0xcd,
+        0xbe,
+    ];
+
+    let info = fetch_info(host)?;
+    let build = info.firmware_build_number.unwrap_or(0);
+    let board = info.hardware_board_type.unwrap_or(0);
+    let key = provision_key(build, board);
+
+    // compact JSON, exactly like JSON.stringify (no spaces)
+    let json = format!(
+        "{{\"SSID\":\"{}\",\"Passphrase\":\"{}\",\"SecurityType\":\"{}\"}}",
+        json_escape(ssid),
+        json_escape(pass),
+        security
+    );
+    let mut plain = json.clone().into_bytes();
+    while plain.len() % 16 != 0 {
+        plain.push(0);
+    }
+    let mut prefix = [0u8; 16];
+    getrandom::getrandom(&mut prefix).map_err(|e| anyhow::anyhow!("rng: {e}"))?;
+    let mut data = prefix.to_vec();
+    data.extend_from_slice(&plain);
+
+    let n = data.len();
+    let ct = cbc::Encryptor::<aes::Aes128>::new(&key.into(), &IV.into())
+        .encrypt_padded_mut::<NoPadding>(&mut data, n)
+        .map_err(|e| anyhow::anyhow!("encrypt: {e}"))?
+        .to_vec();
+
+    println!("=== PROVISION Wi-Fi via /elgato/wifi-info (setup-page scheme) ===");
+    println!("device             build {build} / board {board}");
+    println!("derived AES key    {}", hex(&key));
+    println!("plaintext JSON     {json}");
+    println!(
+        "payload            {} bytes (16 random + {} padded json)",
+        ct.len(),
+        plain.len()
+    );
+    println!();
+    if !yes {
+        println!("DRY-RUN. Nothing sent. Re-run with --yes to PUT it.");
+        println!("Note: usually only accepted in setup/AP mode; on success the light reboots");
+        println!("and joins the new SSID (it may get a new IP). Find it again via mDNS");
+        println!("(elgato-key-light-*.local) or `kl-tool probe` after it comes back.");
+        return Ok(());
+    }
+    let r = http::put_octet(host, "/elgato/wifi-info", &ct)?;
+    println!("PUT /elgato/wifi-info -> HTTP {}", r.status);
+    match r.status {
+        200 => println!("[OK] accepted. The light is rebooting onto '{ssid}'."),
+        404 => println!("[404] not accepted while configured. Factory-reset to setup mode (its own AP), connect to it, and run this against the setup IP."),
+        s => println!("[{s}] unexpected; body: {}", String::from_utf8_lossy(&r.body).trim()),
+    }
+    Ok(())
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
 fn cmd_selftest(host: &str, write: bool, identify: bool) -> Result<()> {
@@ -596,4 +705,16 @@ fn cmd_flash(host: &str, image: &std::path::Path, yes: bool) -> Result<()> {
         "real flashing is disabled for safety in this version. Remove this guard only once \
          the bypass and OTA are validated on the bench, with UART recovery ready."
     );
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn provision_key_matches() {
+        // build 222 (0x00de), board 53 (0x0035) -> key verified against the setup page JS
+        assert_eq!(
+            super::hex(&super::provision_key(222, 53)),
+            "4cb43500b0eaddeeeb2a038a31de0056"
+        );
+    }
 }

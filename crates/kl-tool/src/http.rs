@@ -84,6 +84,58 @@ pub fn get(host: &str, path: &str) -> Result<Resp> {
     request(host, "GET", path, None)
 }
 
+/// PUT a raw binary body with Content-Type: application/octet-stream (the Wi-Fi provisioning).
+pub fn put_octet(host: &str, path: &str, body: &[u8]) -> Result<Resp> {
+    let addr = format!("{host}:9123");
+    let mut stream = TcpStream::connect(&addr).with_context(|| format!("connecting to {addr}"))?;
+    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(10)))?;
+    let head = format!(
+        "PUT {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nAccept: */*\r\n\
+         Content-Type: application/octet-stream\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(head.as_bytes())?;
+    stream.write_all(body)?;
+    stream.flush()?;
+    let mut raw = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        match stream.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                raw.extend_from_slice(&buf[..n]);
+                if body_complete(&raw) {
+                    break;
+                }
+            }
+            Err(e)
+                if e.kind() == std::io::ErrorKind::WouldBlock
+                    || e.kind() == std::io::ErrorKind::TimedOut =>
+            {
+                break
+            }
+            Err(e) => return Err(e).context("reading response"),
+        }
+    }
+    let split = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .context("HTTP response without a terminated header")?;
+    let status: u16 = String::from_utf8_lossy(&raw[..split])
+        .lines()
+        .next()
+        .unwrap_or("")
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    Ok(Resp {
+        status,
+        body: raw[split + 4..].to_vec(),
+    })
+}
+
 /// Quick reachability check: can we open a TCP connection to the HTTP port soon?
 /// Used to watch a light drop off and come back without long hangs.
 pub fn reachable(host: &str, timeout_secs: u64) -> bool {
