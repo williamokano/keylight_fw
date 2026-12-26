@@ -73,6 +73,8 @@ Crates used: **clap** (CLI), **sha2** (hashing), **anyhow** (errors), **serde/se
 
 ## Usage
 
+Full step-by-step (fresh terminal, with the Control Center question answered): [`docs/RUNBOOK.md`](docs/RUNBOOK.md).
+
 Long-running steps show a progress bar when run in a terminal (`build.sh` and
 `emulator/run_case_study.sh` show per-step bars; `kl-tool dump` shows a live bar with ETA).
 
@@ -92,6 +94,8 @@ python3 validate/emulate.py firmware-fix/target/thumbv7m-none-eabi/release/kl-fi
 # talk to the light
 cargo run -p kl-tool -- probe  --host 192.168.178.51     # is it compatible?
 cargo run -p kl-tool -- backup --host 192.168.178.51     # save info/settings (not a FW dump)
+cargo run -p kl-tool -- selftest --host 192.168.178.51   # every endpoint still works? (regression)
+cargo run -p kl-tool -- disconnect --host 192.168.178.51 # force a Wi-Fi drop, watch recovery (dry-run)
 cargo run -p kl-tool -- bypass --host 192.168.178.51     # dry-run of the signature bypass
 cargo run -p kl-tool -- dump   --host 192.168.178.51 --start 0x30000000 --len 4096 --out dump.bin  # ATSD backup (dry-run)
 ```

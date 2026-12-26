@@ -14,7 +14,10 @@ Living checklist. For the full picture see `README.md` and `docs/`.
 - [x] Emulation validator (Unicorn) proving both branches against the real stub.
 - [x] **Re-hosting harness** (`emulator/`): runs the real firmware timer code, reproduces the
       one-shot bug on the original image and validates the fix on the patched image.
-- [x] `kl-tool dump` (ATSD over HTTP) for a per-device safeguard backup (dry-run default).
+- [x] `kl-tool dump` (ATSD over HTTP) — EXPERIMENTAL; confirmed on HW that /elgato/uart has no
+      HTTP return channel (reads come back empty), so memory read-back needs UART/SWD.
+- [x] `kl-tool selftest` (regression probe of all endpoints) + `kl-tool disconnect` (ATWD
+      force-disconnect, real-hardware fix validator). docs/RUNBOOK.md added.
 - [x] Signature verifier `FUN_3004a1b0` + HTTP bypass path (`/elgato/uart` + `ATSE`).
 - [x] Docs (ARCHITECTURE, FLASHING, REVERSING) + illustrated lesson (docs/lesson).
 - [x] CI (GitHub Actions): fmt, clippy, test, build, stub build, emulation.

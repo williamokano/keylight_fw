@@ -4,7 +4,9 @@
 //! backup : save what the network exposes (info/settings/wifi) — NOT a firmware dump.
 //! bypass : neutralize the signature verifier over HTTP (EXPERIMENTAL, dry-run).
 //! flash  : write the patched image via OTA (EXPERIMENTAL, dry-run).
-//! dump   : read device memory via ATSD over HTTP (EXPERIMENTAL, slow safeguard backup).
+//! dump   : read device memory via ATSD over HTTP (EXPERIMENTAL; no HTTP return channel).
+//! selftest: check every endpoint still works (regression probe).
+//! disconnect: force a Wi-Fi disconnect (ATWD) and watch recovery (hardware validator).
 //!
 //! WARNING: bypass and flash are untested on RTL8195A hardware. Dry-run is the default.
 //! Have the UART recovery wiring ready before using --yes.
@@ -87,6 +89,29 @@ enum Cmd {
         #[arg(long)]
         yes: bool,
     },
+    /// Check every endpoint still works (regression probe). Read-only by default.
+    Selftest {
+        #[arg(long, default_value = "192.168.178.51")]
+        host: String,
+        /// Also do a brightness PUT round-trip (set, read back, restore).
+        #[arg(long)]
+        write: bool,
+        /// Also blink the light (POST /elgato/identify).
+        #[arg(long)]
+        identify: bool,
+    },
+    /// Force a Wi-Fi disconnect (ATWD) and watch if/when it reconnects. Dry-run without --yes.
+    /// A real-hardware validator: run before and after the patch.
+    Disconnect {
+        #[arg(long, default_value = "192.168.178.51")]
+        host: String,
+        /// Seconds to watch for the light to drop and come back.
+        #[arg(long, default_value_t = 90)]
+        watch: u64,
+        /// Actually send ATWD (without this, only prints the plan).
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 fn parse_hex_u32(s: &str) -> Result<u32> {
@@ -144,7 +169,210 @@ fn main() -> Result<()> {
             out,
             yes,
         } => cmd_dump(&host, &start, len, &out, yes),
+        Cmd::Selftest {
+            host,
+            write,
+            identify,
+        } => cmd_selftest(&host, write, identify),
+        Cmd::Disconnect { host, watch, yes } => cmd_disconnect(&host, watch, yes),
     }
+}
+
+fn cmd_selftest(host: &str, write: bool, identify: bool) -> Result<()> {
+    use serde_json::Value;
+    println!("=== SELFTEST  host {host} ===\n");
+    let mut pass = 0;
+    let mut fail = 0;
+    let mut check = |name: &str, ok: bool, detail: String| {
+        if ok {
+            pass += 1;
+            println!("[PASS] {name:<26} {detail}");
+        } else {
+            fail += 1;
+            println!("[FAIL] {name:<26} {detail}");
+        }
+    };
+
+    // read-only endpoints + shape checks
+    match http::get(host, "/elgato/accessory-info") {
+        Ok(r) if r.status == 200 => {
+            let v: Value = serde_json::from_slice(&r.body).unwrap_or(Value::Null);
+            let ok = v.get("productName").is_some() && v.get("firmwareVersion").is_some();
+            check(
+                "accessory-info",
+                ok,
+                format!("{} {}", v["productName"], v["firmwareVersion"]),
+            );
+        }
+        Ok(r) => check("accessory-info", false, format!("HTTP {}", r.status)),
+        Err(e) => check("accessory-info", false, e.to_string()),
+    }
+
+    let mut saved_brightness = None;
+    match http::get(host, "/elgato/lights") {
+        Ok(r) if r.status == 200 => {
+            let v: Value = serde_json::from_slice(&r.body).unwrap_or(Value::Null);
+            let l = v
+                .get("lights")
+                .and_then(|x| x.get(0))
+                .cloned()
+                .unwrap_or(Value::Null);
+            let ok = l.get("on").is_some()
+                && l.get("brightness").is_some()
+                && l.get("temperature").is_some();
+            saved_brightness = l.get("brightness").and_then(|b| b.as_i64());
+            check(
+                "lights (shape)",
+                ok,
+                format!(
+                    "on={} brightness={} temp={}",
+                    l["on"], l["brightness"], l["temperature"]
+                ),
+            );
+        }
+        Ok(r) => check("lights", false, format!("HTTP {}", r.status)),
+        Err(e) => check("lights", false, e.to_string()),
+    }
+
+    match http::get(host, "/elgato/lights/settings") {
+        Ok(r) if r.status == 200 && serde_json::from_slice::<Value>(&r.body).is_ok() => {
+            check("lights/settings", true, "ok, valid JSON".into())
+        }
+        Ok(r) => check(
+            "lights/settings",
+            false,
+            format!("HTTP {} / unparsable", r.status),
+        ),
+        Err(e) => check("lights/settings", false, e.to_string()),
+    }
+    // /elgato/wifi-info is provisioning-only on a configured light; a 404 is expected
+    // (the wifi data is embedded in accessory-info).
+    match http::get(host, "/elgato/wifi-info") {
+        Ok(r) if r.status == 200 && serde_json::from_slice::<Value>(&r.body).is_ok() => {
+            check("wifi-info", true, "ok, valid JSON".into())
+        }
+        Ok(r) if r.status == 404 => check(
+            "wifi-info",
+            true,
+            "HTTP 404 (provisioning-only; wifi data is in accessory-info)".into(),
+        ),
+        Ok(r) => check("wifi-info", false, format!("HTTP {}", r.status)),
+        Err(e) => check("wifi-info", false, e.to_string()),
+    }
+
+    if write {
+        if let Some(b) = saved_brightness {
+            let target = if b >= 50 { b - 5 } else { b + 5 };
+            let body = format!("{{\"numberOfLights\":1,\"lights\":[{{\"brightness\":{target}}}]}}");
+            let put = http::request(host, "PUT", "/elgato/lights", Some(body.as_bytes()));
+            let read_back = http::get(host, "/elgato/lights").ok().and_then(|r| {
+                serde_json::from_slice::<Value>(&r.body)
+                    .ok()
+                    .and_then(|v| v["lights"][0]["brightness"].as_i64())
+            });
+            let ok = put.map(|r| r.status == 200).unwrap_or(false) && read_back == Some(target);
+            check(
+                "lights PUT round-trip",
+                ok,
+                format!("set {b}->{target}, read {read_back:?}"),
+            );
+            // restore
+            let restore = format!("{{\"numberOfLights\":1,\"lights\":[{{\"brightness\":{b}}}]}}");
+            let _ = http::request(host, "PUT", "/elgato/lights", Some(restore.as_bytes()));
+        } else {
+            check(
+                "lights PUT round-trip",
+                false,
+                "no brightness to work with".into(),
+            );
+        }
+    }
+
+    if identify {
+        match http::request(host, "POST", "/elgato/identify", None) {
+            Ok(r) => check(
+                "identify",
+                r.status == 200,
+                format!("HTTP {} (light should blink)", r.status),
+            ),
+            Err(e) => check("identify", false, e.to_string()),
+        }
+    }
+
+    println!("\n{pass} passed, {fail} failed.");
+    if fail > 0 {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+fn cmd_disconnect(host: &str, watch: u64, yes: bool) -> Result<()> {
+    println!("=== FORCE DISCONNECT via ATWD (EXPERIMENTAL) ===");
+    println!("host               {host}");
+    println!("command            POST /elgato/uart  body: ATWD   (_AT_WLAN_DISC_NET_)");
+    println!("then watches up to {watch}s for the light to drop and come back.");
+    println!();
+    println!("Real-hardware validator: run before the patch (may stay down) and after");
+    println!("(should recover). To reproduce the actual bug, make the AP unavailable for a");
+    println!("few seconds right after the drop, so the first reconnect attempt fails.");
+    println!();
+    if !yes {
+        println!("DRY-RUN. Nothing sent. Re-run with --yes to actually disconnect.");
+        println!("(You said a power-cycle is a safe reset, so ATWD is low-risk.)");
+        return Ok(());
+    }
+    if !http::reachable(host, 2) {
+        bail!("light not reachable right now; aborting");
+    }
+    println!("t=0     light is up; sending ATWD...");
+    // the response body is empty on this device; we rely on the side effect
+    let _ = http::request(host, "POST", "/elgato/uart", Some(b"ATWD"));
+
+    let start = std::time::Instant::now();
+    let mut dropped_at: Option<u64> = None;
+    let mut back_at: Option<u64> = None;
+    let mut last = true;
+    loop {
+        let t = start.elapsed().as_secs();
+        if t > watch {
+            break;
+        }
+        let up = http::reachable(host, 2);
+        if last && !up {
+            dropped_at = Some(t);
+            println!("t={t:<5}  link DROPPED");
+        }
+        if dropped_at.is_some() && !last && up {
+            back_at = Some(t);
+            println!("t={t:<5}  link BACK");
+            break;
+        }
+        last = up;
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    }
+    println!();
+    match (dropped_at, back_at) {
+        (Some(d), Some(b)) => {
+            println!(
+                "[RESULT] dropped at ~{d}s, reconnected at ~{b}s (recovered in ~{}s).",
+                b - d
+            );
+            println!("         self-healed -> consistent with a working reconnect path.");
+        }
+        (Some(d), None) => {
+            println!("[RESULT] dropped at ~{d}s and did NOT come back within {watch}s.");
+            println!(
+                "         if this is the UNPATCHED firmware, that's the bug on real hardware."
+            );
+        }
+        (None, _) => {
+            println!("[RESULT] never saw it drop. Either ATWD didn't execute over /elgato/uart,");
+            println!(
+                "         or it rejoined faster than the 2s poll. Try physical UART to confirm."
+            );
+        }
+    }
+    Ok(())
 }
 
 fn cmd_dump(host: &str, start: &str, len: u64, out: &std::path::Path, yes: bool) -> Result<()> {
@@ -213,7 +441,8 @@ fn cmd_dump(host: &str, start: &str, len: u64, out: &std::path::Path, yes: bool)
         if let Some(sample) = first_fail {
             println!("first unparsed response: {sample}");
         }
-        println!("The /elgato/uart response format may differ — adjust parse_word() in kl-tool.");
+        println!("Likely cause: /elgato/uart does not return console output over HTTP (the ATSD");
+        println!("result goes to the physical serial console). Read memory via UART/SWD instead.");
     }
     Ok(())
 }

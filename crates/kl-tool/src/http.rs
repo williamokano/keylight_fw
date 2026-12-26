@@ -84,6 +84,20 @@ pub fn get(host: &str, path: &str) -> Result<Resp> {
     request(host, "GET", path, None)
 }
 
+/// Quick reachability check: can we open a TCP connection to the HTTP port soon?
+/// Used to watch a light drop off and come back without long hangs.
+pub fn reachable(host: &str, timeout_secs: u64) -> bool {
+    use std::net::ToSocketAddrs;
+    let addr = format!("{host}:9123");
+    let Ok(mut addrs) = addr.to_socket_addrs() else {
+        return false;
+    };
+    let Some(sa) = addrs.next() else {
+        return false;
+    };
+    TcpStream::connect_timeout(&sa, Duration::from_secs(timeout_secs)).is_ok()
+}
+
 /// true if `raw` already contains the header plus a body of Content-Length size.
 fn body_complete(raw: &[u8]) -> bool {
     let Some(split) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
