@@ -29,6 +29,7 @@ firmware-fix/        no_std Thumb-2 stub (the fix); builds for thumbv7m-none-eab
 crates/kl-patcher/   host CLI: inspect / patch / verify
 crates/kl-tool/      host CLI: probe / backup / bypass / flash
 validate/            Unicorn emulation that proves the fix logic
+emulator/            re-hosts the real firmware code (reproduce bug, validate fix)
 scripts/             Ghidra headless scripts used for the RE
 docs/                ARCHITECTURE, FLASHING, REVERSING, and the lesson (docs/lesson)
 firmware/            your own Firmware_Key_Light.bin (git-ignored)

@@ -4,6 +4,7 @@
 //! backup : save what the network exposes (info/settings/wifi) — NOT a firmware dump.
 //! bypass : neutralize the signature verifier over HTTP (EXPERIMENTAL, dry-run).
 //! flash  : write the patched image via OTA (EXPERIMENTAL, dry-run).
+//! dump   : read device memory via ATSD over HTTP (EXPERIMENTAL, slow safeguard backup).
 //!
 //! WARNING: bypass and flash are untested on RTL8195A hardware. Dry-run is the default.
 //! Have the UART recovery wiring ready before using --yes.
@@ -68,6 +69,49 @@ enum Cmd {
         #[arg(long)]
         yes: bool,
     },
+    /// Dump device memory over HTTP via `ATSD` (EXPERIMENTAL, slow: one word per request).
+    /// Resumable: re-running appends from where the output file left off.
+    Dump {
+        #[arg(long, default_value = "192.168.178.51")]
+        host: String,
+        /// Start address, hex (e.g. 0x30000000 for SDRAM, 0x98000000 for flash).
+        #[arg(long)]
+        start: String,
+        /// Number of bytes to read (rounded up to a multiple of 4).
+        #[arg(long)]
+        len: u64,
+        #[arg(long)]
+        out: PathBuf,
+        /// Actually read from the device (without this, only prints the plan).
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+fn parse_hex_u32(s: &str) -> Result<u32> {
+    let t = s.trim().trim_start_matches("0x").trim_start_matches("0X");
+    u32::from_str_radix(t, 16).with_context(|| format!("invalid hex: {s}"))
+}
+
+/// Best-effort: pull the last 8-hex-digit word out of an ATSD response.
+fn parse_word(resp: &str) -> Option<u32> {
+    let mut last = None;
+    let bytes = resp.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_hexdigit() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_hexdigit() {
+                i += 1;
+            }
+            if i - start == 8 {
+                last = u32::from_str_radix(&resp[start..i], 16).ok();
+            }
+        } else {
+            i += 1;
+        }
+    }
+    last
 }
 
 #[derive(Deserialize)]
@@ -92,7 +136,85 @@ fn main() -> Result<()> {
         Cmd::Backup { host, out } => cmd_backup(&host, &out),
         Cmd::Bypass { host, restore, yes } => cmd_bypass(&host, restore, yes),
         Cmd::Flash { host, image, yes } => cmd_flash(&host, &image, yes),
+        Cmd::Dump {
+            host,
+            start,
+            len,
+            out,
+            yes,
+        } => cmd_dump(&host, &start, len, &out, yes),
     }
+}
+
+fn cmd_dump(host: &str, start: &str, len: u64, out: &std::path::Path, yes: bool) -> Result<()> {
+    let start = parse_hex_u32(start)?;
+    let words = len.div_ceil(4);
+    // resume from the current output length (rounded down to a word)
+    let have = std::fs::metadata(out).map(|m| m.len()).unwrap_or(0) & !3;
+    let done_words = have / 4;
+    let total_bytes = words * 4;
+    println!("=== MEMORY DUMP via ATSD (EXPERIMENTAL / untested on RTL8195A) ===");
+    println!(
+        "range              0x{start:08x} .. 0x{:08x}  ({total_bytes} bytes)",
+        start as u64 + total_bytes
+    );
+    println!("output             {}", out.display());
+    if done_words > 0 {
+        println!("resume             {done_words} words already present, continuing");
+    }
+    println!(
+        "cost               one HTTP request per 32-bit word (~{} requests)",
+        words - done_words
+    );
+    println!();
+    if !yes {
+        println!("DRY-RUN. Nothing sent. Re-run with --yes to actually read from the device.");
+        println!(
+            "Tip: dump small per-device regions (config/efuse). A full image is faster over SWD."
+        );
+        return Ok(());
+    }
+
+    use std::io::Write;
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(out)?;
+    let mut parse_failures = 0u32;
+    for w in done_words..words {
+        let addr = start.wrapping_add((w * 4) as u32);
+        let r = http::request(
+            host,
+            "POST",
+            "/elgato/uart",
+            Some(format!("ATSD={addr:08X}").as_bytes()),
+        )?;
+        let body = String::from_utf8_lossy(&r.body);
+        match parse_word(&body) {
+            Some(v) => f.write_all(&v.to_le_bytes())?,
+            None => {
+                parse_failures += 1;
+                if parse_failures <= 3 {
+                    eprintln!(
+                        "could not parse word @0x{addr:08x}; raw response: {}",
+                        body.trim()
+                    );
+                }
+                f.write_all(&0u32.to_le_bytes())?; // keep alignment; mark as zero
+            }
+        }
+        if (w - done_words) % 256 == 0 {
+            print!("\r  0x{addr:08x}  ({}/{} words)", w + 1, words);
+            std::io::stdout().flush().ok();
+        }
+    }
+    println!("\ndone. wrote {}", out.display());
+    if parse_failures > 0 {
+        println!("WARNING: {parse_failures} words could not be parsed (written as 0).");
+        println!("The /elgato/uart response format may differ — inspect a raw response and");
+        println!("adjust parse_word() in kl-tool.");
+    }
+    Ok(())
 }
 
 fn fetch_info(host: &str) -> Result<AccessoryInfo> {

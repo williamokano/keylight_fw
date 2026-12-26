@@ -10,6 +10,8 @@ and if that attempt fails nothing retries. This repository contains:
 - `crates/kl-patcher/` — detects the exact image, applies the fix and fixes the header.
 - `crates/kl-tool/` — talks to the light over the network: compatibility, backup, bypass, flash.
 - `validate/` — proves the fix logic by **emulation** (Unicorn), without touching the light.
+- `emulator/` — **re-hosts the real firmware machine code** to reproduce the bug and validate
+  the fix before flashing; see [`docs/CASE-STUDY.md`](docs/CASE-STUDY.md).
 
 > **We do not distribute Elgato firmware.** It is public (it ships in the Control Center
 > installer) but it is not ours. You supply your own `Firmware_Key_Light.bin`. The
@@ -63,7 +65,7 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --compon
 rustup target add thumbv7m-none-eabi
 
 # Python for the emulation validator
-pip install -r validate/requirements.txt   # unicorn, capstone
+pip install -r validate/requirements.txt -r emulator/requirements.txt   # unicorn, capstone
 ```
 
 Crates used: **clap** (CLI), **sha2** (hashing), **anyhow** (errors), **serde/serde_json**
@@ -81,10 +83,14 @@ cargo run -p kl-patcher -- patch    Firmware_Key_Light.bin -o out/patched.bin --
 cargo run -p kl-patcher -- verify   Firmware_Key_Light.bin out/patched.bin
 python3 validate/emulate.py firmware-fix/target/thumbv7m-none-eabi/release/kl-firmware-fix-validate.bin
 
+# reproduce the bug & validate the fix on the REAL machine code (no hardware)
+./emulator/run_case_study.sh firmware/Firmware_Key_Light.bin
+
 # talk to the light
 cargo run -p kl-tool -- probe  --host 192.168.178.51     # is it compatible?
 cargo run -p kl-tool -- backup --host 192.168.178.51     # save info/settings (not a FW dump)
 cargo run -p kl-tool -- bypass --host 192.168.178.51     # dry-run of the signature bypass
+cargo run -p kl-tool -- dump   --host 192.168.178.51 --start 0x30000000 --len 4096 --out dump.bin  # ATSD backup (dry-run)
 ```
 
 ## Flashing the light
@@ -104,6 +110,7 @@ light to accept it you must **neutralize the verifier** — over HTTP, via `POST
 | detect + patch + verify | ✅ works, tested on the real firmware |
 | the fix (detour + link-state gate) | ✅ complete — reads the lwip netif IP, no placeholder |
 | emulation validation | ✅ proves both branches against the real stub |
+| reproduce bug + validate fix on real code | ✅ `emulator/` re-hosts the real firmware |
 | `probe` against the light | ✅ tested on the real light |
 | signature bypass + flashing | ⚠️ experimental, dry-run (untested on HW) |
 

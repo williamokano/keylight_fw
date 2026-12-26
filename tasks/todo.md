@@ -12,11 +12,16 @@ Living checklist. For the full picture see `README.md` and `docs/`.
 - [x] Patcher: inspect / patch (nop-disable, detour, with KLFX marker check) / verify.
 - [x] Network tool: `probe` (tested on the real light), backup, bypass/flash (dry-run).
 - [x] Emulation validator (Unicorn) proving both branches against the real stub.
+- [x] **Re-hosting harness** (`emulator/`): runs the real firmware timer code, reproduces the
+      one-shot bug on the original image and validates the fix on the patched image.
+- [x] `kl-tool dump` (ATSD over HTTP) for a per-device safeguard backup (dry-run default).
 - [x] Signature verifier `FUN_3004a1b0` + HTTP bypass path (`/elgato/uart` + `ATSE`).
 - [x] Docs (ARCHITECTURE, FLASHING, REVERSING) + illustrated lesson (docs/lesson).
 - [x] CI (GitHub Actions): fmt, clippy, test, build, stub build, emulation.
 
 ## Open (hardware-only; needs the bench + UART recovery)
+- [ ] Phase-2 full-system re-host (virtual light reachable by curl): needs the Realtek ROM
+      (SWD/chip-off dump) + peripheral models + lwip↔TAP (Renode / HALucinator-style).
 - [ ] Confirm the `POST /elgato/uart` body format on RTL8195A and what `ATSC` does.
 - [ ] Confirm the SDRAM region is loaded at boot (appended bytes map at `0x30088000`).
 - [ ] Bench-validate the bypass + OTA before removing the flash guard.
