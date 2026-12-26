@@ -1,4 +1,4 @@
-// Decompila uma lista explicita de enderecos (apos aggressive analysis).
+// Decompile an explicit list of addresses (after aggressive analysis).
 import ghidra.app.script.GhidraScript;
 import ghidra.app.decompiler.DecompInterface;
 import ghidra.app.decompiler.DecompileResults;

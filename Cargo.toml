@@ -1,5 +1,5 @@
-# Workspace dos binários de HOST (rodam no seu PC).
-# O stub de firmware (firmware-fix/) é compilado para thumbv7m-none-eabi e fica FORA do workspace.
+# Workspace of HOST binaries (run on your PC).
+# The firmware stub (firmware-fix/) is built for thumbv7m-none-eabi and stays OUTSIDE the workspace.
 [workspace]
 resolver = "2"
 members = ["crates/kl-patcher", "crates/kl-tool"]

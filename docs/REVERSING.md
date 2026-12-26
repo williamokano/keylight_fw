@@ -1,66 +1,66 @@
-# Como chegamos aqui (a engenharia reversa)
+# How we got here (the reverse engineering)
 
-Registro do caminho, para quem quiser refazer ou estender para outra build.
+A record of the path, for anyone who wants to reproduce it or extend it to another build.
 
-## 1. Obter e identificar o firmware
+## 1. Obtain and identify the firmware
 
-- A Elgato não distribui firmware solto; cada `.bin` vem dentro do instalador do Control
-  Center (Windows). Baixamos `Elgato.ControlCenter_*.msi` e extraímos com `7z`.
-- `Firmware_Key_Light.bin`: cabeçalho Elgato de 128 B (magic `0x00CE`, board 53,
-  versão 1.0.3-222, `payload_size` 698773, assinatura Ed25519) + payload **RTKWin**
-  (formato Realtek antigo), ARM Thumb-2, não comprimido.
+- Elgato doesn't distribute firmware standalone; each `.bin` ships inside the Control
+  Center installer (Windows). We downloaded `Elgato.ControlCenter_*.msi` and extracted it
+  with `7z`.
+- `Firmware_Key_Light.bin`: 128-byte Elgato header (magic `0x00CE`, board 53,
+  version 1.0.3-222, `payload_size` 698773, Ed25519 signature) + an **RTKWin** payload
+  (older Realtek format), ARM Thumb-2, uncompressed.
 
-## 2. Mapa de memória (o passo que mais travou)
+## 2. Memory map (the step that stalled the most)
 
-A imagem não é um mapa plano. Recuperamos as bases **correlacionando ponteiros**: o
-deslocamento entre o endereço plano no arquivo e o endereço real é constante por região;
-procurando qual base faz centenas de ponteiros de literal-pool "caírem" em strings
-conhecidas, achamos:
+The image is not a flat map. We recovered the bases by **correlating pointers**: the offset
+between the flat address in the file and the real address is constant per region; searching
+for the base that makes hundreds of literal-pool pointers land on known strings gave:
 
-| região | arquivo (payload) | endereço real |
+| region | file (payload) | real address |
 |---|---|---|
-| Seção 0 (SRAM: startup + driver) | `0x00000`–`0x22B60` | `0x10006000` |
-| App Elgato/HomeKit (SDRAM) | `0x22B60`–fim | `0x30000000` |
+| Section 0 (SRAM: startup + driver) | `0x00000`–`0x22B60` | `0x10006000` |
+| Elgato/HomeKit app (SDRAM) | `0x22B60`–end | `0x30000000` |
 
-Detalhe crucial: o **REA/Ghidra precisa da língua `ARM:LE:32:Cortex`** (Thumb). Carregado
-como ARM clássico, nenhum `LDR` de literal-pool vira referência e nada tem xref.
+Crucial detail: Ghidra **must use the `ARM:LE:32:Cortex` language** (Thumb). Loaded as plain
+ARM, no `LDR` literal-pool load becomes a reference and nothing has xrefs.
 
-## 3. O bug da reconexão
+## 3. The reconnect bug
 
-`HomeKitJobManager_Loop` (`FUN_300003ae`) tem dois timers `{início, intervalo, habilitado}`:
+`HomeKitJobManager_Loop` (`FUN_300003ae`) has two timers `{start, interval, enabled}`:
 
-- checagem: `habilitado && (agora - início) > intervalo`
-- após disparar, chama `FUN_30000346` = `memset(t,0,0xC)` → **desabilita** (one-shot)
-- re-armar é `FUN_30000380`: `t[0]=início; t[1]=intervalo; t[2]=1`
+- fire: `enabled && (now - start) > interval`
+- after firing it calls `FUN_30000346` = `memset(t,0,0xC)` → **disable** (one-shot)
+- re-arm is `FUN_30000380`: `t[0]=start; t[1]=interval; t[2]=1`
 
-O timer de reconexão só é re-armado por um **evento de disconnect** (job `0x1b` com
-`datalen==4`). O resultado da própria tentativa (`FUN_300000be(0x1b, result, 0, 0)`,
-`datalen==0`) **não** re-arma. Logo: 1 queda → 1 tentativa; se falhar, fica offline até o
-power-cycle. O loop do SDK Realtek (na ROM) também tem contador finito e desiste.
+The reconnect timer is re-armed only by a **disconnect event** (job `0x1b` with
+`datalen==4`). The attempt's own result (`FUN_300000be(0x1b, result, 0, 0)`, `datalen==0`)
+does **not** re-arm. So: one drop → one attempt; if it fails, offline until a power cycle.
+The Realtek SDK loop (in ROM) also has a finite retry count and gives up.
 
-Local do patch: `bl 0x30000346` em `0x30000434` (payload off `0x22F94`, bytes `ff f7 87 ff`).
+Patch site: `bl 0x30000346` at `0x30000434` (payload off `0x22F94`, bytes `ff f7 87 ff`).
 
-## 4. O verificador de assinatura e o bypass
+## 4. The signature verifier and the bypass
 
-- `/elgato/uart` existe → ponte HTTP→console AT.
-- `ATSE=<addr>[<val>]` escreve memória; `ATSD=<addr>` lê.
-- Handler de `firmware-update/data` (`FUN_3002830c`) chama o verificador
-  **`FUN_3004a1b0` @ `0x3004a1b0`** (`0`=válido). Entrada: `f0 b5 1f 46`.
-- Bypass: poke `movs r0,#0; bx lr` (`0x47702000`) na entrada → sempre "válido".
+- `/elgato/uart` exists → HTTP→AT-console bridge.
+- `ATSE=<addr>[<val>]` writes memory; `ATSD=<addr>` reads.
+- The `firmware-update/data` handler (`FUN_3002830c`) calls the verifier
+  **`FUN_3004a1b0` @ `0x3004a1b0`** (`0`=valid). Entry: `f0 b5 1f 46`.
+- Bypass: poke `movs r0,#0; bx lr` (`0x47702000`) at the entry → always "valid".
 
-## 5. Ferramentas e artefatos
+## 5. Tools and artifacts
 
-- **Ghidra 12.1.4** headless com `ARM:LE:32:Cortex` + "Aggressive Instruction Finder";
-  scripts em `scripts/` (`recon_decomp.java`, `decomp_addrs.java`, `dump_asm.java`).
-- **keystone** (montador) p/ fabricar/round-trip dos bytes Thumb; **capstone**/**unicorn**
-  p/ desmontar e emular.
-- Técnica de recuperação de base por consenso de ponteiros: ver histórico em `tasks/todo.md`.
+- **Ghidra 12.1.4** headless with `ARM:LE:32:Cortex` + the "Aggressive Instruction Finder";
+  scripts in `scripts/` (`recon_decomp.java`, `decomp_addrs.java`, `dump_asm.java`).
+- **keystone** (assembler) to build/round-trip Thumb bytes; **capstone**/**unicorn** to
+  disassemble and emulate.
+- Pointer-consensus base recovery technique: see the project history.
 
-## Pendências de RE
+## RE to-do
 
-- **`wifi_is_connected_to_ap`** (ou flag global de status do link): necessário para o
-  conserto `detour` correto. Procurar perto de `GET WIFI CONNECTING OPTION` /
-  `dxWiFi_ConnectWithSSID`, ou a API padrão do SDK Ameba.
-- Formato exato do corpo de `POST /elgato/uart` e o que `ATSC` faz.
-- Como a região SDRAM (`0x30000000`) é carregada no boot (para confirmar que bytes
-  anexados à imagem são de fato mapeados em `0x30088000` em runtime).
+- **`wifi_is_connected_to_ap`** (or a global link-status flag): needed for the correct
+  `detour` fix. Look near `GET WIFI CONNECTING OPTION` / `dxWiFi_ConnectWithSSID`, or the
+  standard Ameba SDK API.
+- Exact `POST /elgato/uart` body format and what `ATSC` does.
+- How the SDRAM region (`0x30000000`) is loaded at boot (to confirm that bytes appended to
+  the image are actually mapped at `0x30088000` at runtime).

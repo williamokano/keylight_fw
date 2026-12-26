@@ -1,5 +1,5 @@
-// Dump de assembly (endereco | bytes | mnemonico) + mapeamento p/ file offset no .bin original.
-// file_offset_no_payload = (addr - 0x30000000) + 0x22B60
+// Assembly dump (address | bytes | mnemonic) + mapping to file offset in the original .bin.
+// file_offset_in_payload = (addr - 0x30000000) + 0x22B60
 import ghidra.app.script.GhidraScript;
 import ghidra.app.plugin.core.analysis.AutoAnalysisManager;
 import ghidra.framework.options.Options;

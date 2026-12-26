@@ -1,8 +1,8 @@
-// Ghidra headless postScript (Java) — Cortex-M / Thumb, regiao SDRAM @ 0x30000000
-// 1) liga o Aggressive Instruction Finder e reanalisa (cobertura em blob cru)
-// 2) p/ cada string-alvo, acha a func que a referencia; se faltar, varre o pool pointer
-//    e cria funcao no site do LDR
-// 3) decompila.
+// Ghidra headless postScript (Java) — Cortex-M / Thumb, SDRAM region @ 0x30000000
+// 1) enable the Aggressive Instruction Finder and re-analyze (coverage on a raw blob)
+// 2) for each target string, find the referencing func; if missing, scan the pool pointer
+//    and create a function at the LDR site
+// 3) decompile.
 import ghidra.app.script.GhidraScript;
 import ghidra.app.decompiler.DecompInterface;
 import ghidra.app.decompiler.DecompileResults;
@@ -92,13 +92,13 @@ public class recon_decomp extends GhidraScript {
         println("\n=== FIM RECON ===");
     }
 
-    // disassembla Thumb perto do pool/ref e cria uma funcao cobrindo o LDR
+    // disassemble Thumb near the pool/ref and create a function covering the LDR
     void tryMakeFunc(Address poolOrRef, LinkedHashMap<String, Function> funcs) {
         FunctionManager fm = currentProgram.getFunctionManager();
         Function fn = fm.getFunctionContaining(poolOrRef);
         if (fn != null) { funcs.put(fn.getEntryPoint().toString(), fn); return; }
         ConsoleTaskMonitor mon = new ConsoleTaskMonitor();
-        // procura prologo Thumb (push {...,lr}: halfword 0xB5xx) ate 0x300 bytes antes, alinhado a 2
+        // look for a Thumb prologue (push {...,lr}: halfword 0xB5xx) up to 0x300 bytes back, 2-aligned
         for (long back = 0; back <= 0x300; back += 2) {
             try {
                 Address cand = poolOrRef.subtract(back);

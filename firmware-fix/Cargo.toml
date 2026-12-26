@@ -3,23 +3,23 @@ name = "kl-firmware-fix"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "Stub Thumb-2 (no_std) que corrige a reconexão Wi-Fi da Elgato Key Light 1.0.3-222. Anexado ao fim da imagem; chamado no lugar do 'desabilitar timer'."
+description = "Thumb-2 (no_std) stub that fixes the Elgato Key Light 1.0.3-222 Wi-Fi reconnect. Appended to the end of the image; called in place of the 'disable timer' call."
 
 [[bin]]
 name = "kl-firmware-fix"
 path = "src/main.rs"
 
 [features]
-# Variante só p/ o validador: aponta ADDR_WIFI_IS_CONNECTED p/ um endereço
-# sentinela que o emulador (validate/emulate.py) engancha, exercitando os dois ramos.
+# Validation-only variant: points ADDR_WIFI_IS_CONNECTED at a sentinel address the
+# emulator (validate/emulate.py) hooks, exercising both branches.
 validate = []
 
 [profile.release]
-opt-level = "z"     # menor possível
+opt-level = "z"     # smallest
 lto = true
 panic = "abort"
 codegen-units = 1
-strip = false       # precisamos dos símbolos p/ localizar reconnect_followup
+strip = false       # keep symbols so we can locate reconnect_followup
 
 [profile.dev]
 panic = "abort"

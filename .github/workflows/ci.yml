@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  host:
+    name: Host tools (fmt, clippy, test, build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust (stable + rustfmt + clippy)
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+          rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: host-${{ hashFiles('Cargo.lock') }}
+      - name: Format check
+        run: cargo fmt --all --check
+      - name: Clippy (deny warnings)
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test --workspace
+      - name: Build
+        run: cargo build --workspace --release
+
+  firmware-stub:
+    name: Firmware stub (thumbv7m) + emulation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust (thumbv7m + llvm-tools)
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy --component llvm-tools
+          rustup default stable
+          rustup target add thumbv7m-none-eabi
+      - name: Clippy (stub)
+        working-directory: firmware-fix
+        run: cargo clippy --release -- -D warnings
+      - name: Build stub (default + validate variant)
+        working-directory: firmware-fix
+        run: |
+          cargo build --release
+          cargo build --release --features validate
+      - name: Extract + emulate (proves the fix logic)
+        run: |
+          OBJCOPY="$(find ~/.rustup -name llvm-objcopy | head -1)"
+          REL=firmware-fix/target/thumbv7m-none-eabi/release
+          "$OBJCOPY" -O binary "$REL/kl-firmware-fix" "$REL/kl-firmware-fix-validate.bin"
+          python3 -m pip install --quiet -r validate/requirements.txt
+          python3 validate/emulate.py "$REL/kl-firmware-fix-validate.bin"

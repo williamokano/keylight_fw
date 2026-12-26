@@ -1,8 +1,8 @@
-//! kl-patcher — detecta a imagem da Key Light e aplica a correção da reconexão.
+//! kl-patcher — detect the Key Light image and apply the reconnect fix.
 //!
-//! NÃO distribuímos o firmware da Elgato. Você fornece o seu `Firmware_Key_Light.bin`
-//! (extraído do instalador oficial do Control Center). O patcher só age sobre a
-//! versão exata 1.0.3-222 (board 53), validada por SHA-256.
+//! We do NOT distribute Elgato firmware. You supply your own `Firmware_Key_Light.bin`
+//! (extracted from the official Control Center installer). The patcher only acts on the
+//! exact 1.0.3-222 build (board 53), validated by SHA-256.
 
 mod elgato;
 mod thumb;
@@ -13,7 +13,11 @@ use elgato::{inspect, sha256_hex, Target, HEADER_SIZE};
 use std::path::PathBuf;
 
 #[derive(Parser)]
-#[command(name = "kl-patcher", version, about = "Patcher da correção de reconexão da Elgato Key Light")]
+#[command(
+    name = "kl-patcher",
+    version,
+    about = "Patcher for the Elgato Key Light reconnect fix"
+)]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -21,66 +25,82 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Inspeciona um .bin e diz se é o alvo compatível.
+    /// Inspect a .bin and report whether it is the compatible target.
     Inspect { bin: PathBuf },
-    /// Aplica a correção e grava a imagem patchada.
+    /// Apply the fix and write the patched image.
     Patch {
         bin: PathBuf,
         #[arg(short, long)]
         out: PathBuf,
         #[arg(long, value_enum, default_value_t = Strategy::NopDisable)]
         strategy: Strategy,
-        /// Bytes crus do stub (firmware-fix/stub.bin), necessário para `detour`.
+        /// Raw stub bytes (firmware-fix/stub.bin), required for `detour`.
         #[arg(long)]
         stub: Option<PathBuf>,
-        /// Prosseguir mesmo que o .bin não seja o alvo exato (NÃO recomendado).
+        /// Proceed even if the .bin is not the exact target (NOT recommended).
         #[arg(long)]
         force: bool,
     },
-    /// Confere que o patchado difere do original só onde deveria.
+    /// Check that the patched image differs from the original only where it should.
     Verify { original: PathBuf, patched: PathBuf },
 }
 
 #[derive(Copy, Clone, ValueEnum)]
 enum Strategy {
-    /// Troca o `bl desabilitar` por 2 NOPs. Sem código novo, sem estender.
-    /// Self-healing, mas pode reconectar mesmo saudável (ver README).
+    /// Replace `bl disable` with two NOPs. No new code, no image extension.
+    /// Self-healing, but may reconnect even when healthy (see README).
     NopDisable,
-    /// Estende a imagem com nosso stub e redireciona a chamada para ele.
+    /// Extend the image with our stub and redirect the call to it.
     Detour,
 }
 
 fn main() -> Result<()> {
     match Cli::parse().cmd {
         Cmd::Inspect { bin } => cmd_inspect(&bin),
-        Cmd::Patch { bin, out, strategy, stub, force } => {
-            cmd_patch(&bin, &out, strategy, stub.as_deref(), force)
-        }
+        Cmd::Patch {
+            bin,
+            out,
+            strategy,
+            stub,
+            force,
+        } => cmd_patch(&bin, &out, strategy, stub.as_deref(), force),
         Cmd::Verify { original, patched } => cmd_verify(&original, &patched),
     }
 }
 
 fn cmd_inspect(path: &std::path::Path) -> Result<()> {
-    let bin = std::fs::read(path).with_context(|| format!("lendo {}", path.display()))?;
+    let bin = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
     let c = inspect(&bin)?;
     let h = &c.header;
-    println!("arquivo            {}", path.display());
-    println!("tamanho            {} bytes", bin.len());
-    println!("magic              0x{:04x} {}", h.magic, yesno(c.is_elgato));
+    println!("file               {}", path.display());
+    println!("size               {} bytes", bin.len());
+    println!(
+        "magic              0x{:04x} {}",
+        h.magic,
+        yesno(c.is_elgato)
+    );
     println!("board type         {} {}", h.board, yesno(c.is_board53));
-    println!("versão             {}", h.version_string());
+    println!("version            {}", h.version_string());
     println!("payload_size       {}", h.payload_size);
-    let full_match = if c.full_sha256 == Target::FULL_SHA256 { " (bate com a build de referência)" } else { "" };
-    println!("sha256 (completo)  {}{}", c.full_sha256, full_match);
+    let full_match = if c.full_sha256 == Target::FULL_SHA256 {
+        " (matches reference build)"
+    } else {
+        ""
+    };
+    println!("sha256 (full)      {}{}", c.full_sha256, full_match);
     println!("sha256 (payload)   {}", c.payload_sha256);
     println!();
     if c.is_exact_target {
-        println!("✓ ALVO EXATO: Elgato Key Light 1.0.3-222. Compatível com a correção.");
+        println!("[OK] EXACT TARGET: Elgato Key Light 1.0.3-222. Compatible with the fix.");
     } else if c.is_board53 && c.is_elgato {
-        println!("⚠ É uma Key Light (board 53), mas NÃO é a build 1.0.3-222.");
-        println!("  A correção é específica dessa build (endereços por-build). Não patchar.");
+        println!("[!] It is a Key Light (board 53), but NOT build 1.0.3-222.");
+        println!("    The fix is build-specific (per-build addresses). Do not patch.");
     } else {
-        println!("✗ Não é o alvo. (Elgato? {}  board53? {})", yesno(c.is_elgato), yesno(c.is_board53));
+        println!(
+            "[x] Not the target. (Elgato? {}  board53? {})",
+            yesno(c.is_elgato),
+            yesno(c.is_board53)
+        );
     }
     Ok(())
 }
@@ -92,79 +112,83 @@ fn cmd_patch(
     stub: Option<&std::path::Path>,
     force: bool,
 ) -> Result<()> {
-    let bin = std::fs::read(path).with_context(|| format!("lendo {}", path.display()))?;
+    let bin = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
     let c = inspect(&bin)?;
     if !c.is_exact_target && !force {
-        bail!("recusado: não é a build alvo 1.0.3-222. Use `inspect` para conferir, ou --force para insistir.");
+        bail!("refused: not the target build 1.0.3-222. Run `inspect`, or pass --force to insist.");
     }
 
-    // confere os bytes originais no local do patch
+    // check the original bytes at the patch site
     let site = HEADER_SIZE + Target::PATCH_SITE_PAYLOAD_OFF;
-    let orig = bin.get(site..site + 4).context("arquivo curto demais no local do patch")?;
+    let orig = bin
+        .get(site..site + 4)
+        .context("file too short at the patch site")?;
     if orig != Target::PATCH_SITE_ORIG && !force {
-        bail!("os bytes no local do patch não são o BL esperado ({:02x?}); abortando", orig);
+        bail!(
+            "bytes at the patch site are not the expected BL ({:02x?}); aborting",
+            orig
+        );
     }
 
     let mut out_bin = bin.clone();
-    let report;
-    match strategy {
+    let report = match strategy {
         Strategy::NopDisable => {
             out_bin[site..site + 2].copy_from_slice(&thumb::NOP16);
             out_bin[site + 2..site + 4].copy_from_slice(&thumb::NOP16);
             let got = sha256_hex(&out_bin);
             let gate = if got == Target::EXPECTED_NOP_DISABLE_SHA256 {
-                "✓ bate com o checksum esperado"
+                "[OK] matches the expected checksum"
             } else {
-                "⚠ NÃO bate com o checksum esperado (regressão?)"
+                "[!] does NOT match the expected checksum (regression?)"
             };
-            report = format!(
-                "estratégia nop-disable: 4 bytes em 0x{site:x} (bl desabilitar) -> nop; nop.\n\
-                 O timer de reconexão deixa de ser desligado após a 1ª tentativa.\n\
-                 checksum de saída: {gate}\n\
-                 AVISO: sem checagem de link, pode reconectar periodicamente mesmo conectado."
-            );
+            format!(
+                "nop-disable strategy: 4 bytes at 0x{site:x} (bl disable) -> nop; nop.\n\
+                 The reconnect timer is no longer disabled after the first attempt.\n\
+                 output checksum: {gate}\n\
+                 WARNING: with no link check, it may reconnect periodically even when connected."
+            )
         }
         Strategy::Detour => {
-            let stub_path = stub.context("--stub é obrigatório para a estratégia detour")?;
-            let stub_bytes =
-                std::fs::read(stub_path).with_context(|| format!("lendo stub {}", stub_path.display()))?;
+            let stub_path = stub.context("--stub is required for the detour strategy")?;
+            let stub_bytes = std::fs::read(stub_path)
+                .with_context(|| format!("reading stub {}", stub_path.display()))?;
             if stub_bytes.is_empty() {
-                bail!("stub vazio");
+                bail!("empty stub");
             }
-            // onde o stub deve ficar (offset no payload) para cair em STUB_BASE
+            // where the stub must sit (payload offset) so it lands at STUB_BASE
             let stub_payload_off =
                 Target::SDRAM_PAYLOAD_OFF + (Target::STUB_BASE - Target::SDRAM_BASE) as usize;
             let stub_full_off = HEADER_SIZE + stub_payload_off;
-            // estende: padding até o offset do stub, depois o stub
+            // extend: pad up to the stub offset, then the stub
             if out_bin.len() > stub_full_off {
-                bail!("imagem maior que o offset reservado do stub — layout inesperado");
+                bail!("image larger than the reserved stub offset — unexpected layout");
             }
             out_bin.resize(stub_full_off, 0x00);
             out_bin.extend_from_slice(&stub_bytes);
-            // redireciona a chamada para o stub
+            // redirect the call to the stub
             let bl = thumb::encode_bl(Target::PATCH_SITE_ADDR, Target::STUB_BASE)?;
             out_bin[site..site + 4].copy_from_slice(&bl);
-            // corrige payload_size no cabeçalho
+            // fix payload_size in the header
             let new_payload_size = (out_bin.len() - HEADER_SIZE) as u32;
             out_bin[54..58].copy_from_slice(&new_payload_size.to_le_bytes());
-            report = format!(
-                "estratégia detour: stub de {} B anexado em 0x{stub_full_off:x} (addr 0x{:08x}).\n\
-                 BL em 0x{:08x} redirecionado p/ o stub. payload_size atualizado p/ {}.",
+            format!(
+                "detour strategy: {}-byte stub appended at 0x{stub_full_off:x} (addr 0x{:08x}).\n\
+                 BL at 0x{:08x} redirected to the stub. payload_size updated to {}.",
                 stub_bytes.len(),
                 Target::STUB_BASE,
                 Target::PATCH_SITE_ADDR,
                 new_payload_size
-            );
+            )
         }
-    }
+    };
 
-    std::fs::write(out, &out_bin).with_context(|| format!("gravando {}", out.display()))?;
+    std::fs::write(out, &out_bin).with_context(|| format!("writing {}", out.display()))?;
     println!("{report}\n");
-    println!("saída              {}", out.display());
-    println!("sha256 (patchado)  {}", sha256_hex(&out_bin));
+    println!("output             {}", out.display());
+    println!("sha256 (patched)   {}", sha256_hex(&out_bin));
     println!();
-    println!("IMPORTANTE: a assinatura Ed25519 agora é INVÁLIDA (não temos a chave privada).");
-    println!("O OTA normal vai rejeitar. Para gravar é preciso o bypass por HTTP (ver kl-tool / docs).");
+    println!("IMPORTANT: the Ed25519 signature is now INVALID (we don't have the private key).");
+    println!("The normal OTA will reject it. Flashing needs the HTTP bypass (see kl-tool / docs).");
     Ok(())
 }
 
@@ -173,7 +197,7 @@ fn cmd_verify(orig_p: &std::path::Path, patched_p: &std::path::Path) -> Result<(
     let patched = std::fs::read(patched_p)?;
     let site = HEADER_SIZE + Target::PATCH_SITE_PAYLOAD_OFF;
 
-    // diferenças byte a byte dentro do comprimento comum
+    // byte-by-byte differences within the common length
     let common = orig.len().min(patched.len());
     let mut diff_ranges: Vec<(usize, usize)> = vec![];
     let mut i = 0;
@@ -188,38 +212,57 @@ fn cmd_verify(orig_p: &std::path::Path, patched_p: &std::path::Path) -> Result<(
             i += 1;
         }
     }
-    println!("tamanho original   {}", orig.len());
-    println!("tamanho patchado   {}", patched.len());
-    println!("bytes acrescidos   {}", patched.len().saturating_sub(orig.len()));
-    println!("regiões alteradas (dentro do comprimento comum):");
+    println!("original size      {}", orig.len());
+    println!("patched size       {}", patched.len());
+    println!(
+        "bytes appended     {}",
+        patched.len().saturating_sub(orig.len())
+    );
+    println!("changed ranges (within the common length):");
     for (a, b) in &diff_ranges {
         let tag = if *a == site && *b == site + 4 {
-            "  <- LOCAL DO PATCH (bl)"
+            "  <- PATCH SITE (bl)"
         } else if *a == 54 && *b <= 58 {
-            "  <- payload_size no cabeçalho"
+            "  <- payload_size in the header"
         } else {
             ""
         };
         println!("  0x{a:06x}..0x{b:06x} ({} B){tag}", b - a);
     }
 
-    // decodifica o que ficou no local do patch
+    // decode what ended up at the patch site
     if patched.len() >= site + 4 {
-        let bytes = [patched[site], patched[site + 1], patched[site + 2], patched[site + 3]];
-        if bytes == [thumb::NOP16[0], thumb::NOP16[1], thumb::NOP16[0], thumb::NOP16[1]] {
-            println!("local do patch     nop; nop (estratégia nop-disable)");
+        let bytes = [
+            patched[site],
+            patched[site + 1],
+            patched[site + 2],
+            patched[site + 3],
+        ];
+        if bytes
+            == [
+                thumb::NOP16[0],
+                thumb::NOP16[1],
+                thumb::NOP16[0],
+                thumb::NOP16[1],
+            ]
+        {
+            println!("patch site         nop; nop (nop-disable strategy)");
         } else {
             let tgt = thumb::decode_bl(bytes, Target::PATCH_SITE_ADDR);
-            println!("local do patch     bl 0x{tgt:08x} (estratégia detour)");
+            println!("patch site         bl 0x{tgt:08x} (detour strategy)");
             if tgt != Target::STUB_BASE {
-                println!("  ⚠ destino != STUB_BASE (0x{:08x})", Target::STUB_BASE);
+                println!("  [!] target != STUB_BASE (0x{:08x})", Target::STUB_BASE);
             }
         }
     }
-    println!("sha256 (patchado)  {}", sha256_hex(&patched));
+    println!("sha256 (patched)   {}", sha256_hex(&patched));
     Ok(())
 }
 
 fn yesno(b: bool) -> &'static str {
-    if b { "✓" } else { "✗" }
+    if b {
+        "[OK]"
+    } else {
+        "[x]"
+    }
 }

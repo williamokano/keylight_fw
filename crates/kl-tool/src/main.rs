@@ -1,12 +1,12 @@
-//! kl-tool — conversa com a Key Light pela rede.
+//! kl-tool — talks to the Key Light over the network.
 //!
-//! probe   : lê modelo/board/versão e diz se é compatível com a correção.
-//! backup  : salva o que dá pela rede (info/settings/wifi) — NÃO é dump do firmware.
-//! bypass  : neutraliza o verificador de assinatura via HTTP (EXPERIMENTAL, dry-run).
-//! flash   : grava a imagem patchada via OTA (EXPERIMENTAL, dry-run).
+//! probe  : read model/board/version and report compatibility with the fix.
+//! backup : save what the network exposes (info/settings/wifi) — NOT a firmware dump.
+//! bypass : neutralize the signature verifier over HTTP (EXPERIMENTAL, dry-run).
+//! flash  : write the patched image via OTA (EXPERIMENTAL, dry-run).
 //!
-//! AVISO: bypass e flash não foram testados em hardware RTL8195A. Dry-run é o padrão.
-//! Tenha o UART de recuperação em mãos antes de usar --yes.
+//! WARNING: bypass and flash are untested on RTL8195A hardware. Dry-run is the default.
+//! Have the UART recovery wiring ready before using --yes.
 
 mod http;
 
@@ -15,20 +15,20 @@ use clap::{Parser, Subcommand};
 use serde::Deserialize;
 use std::path::PathBuf;
 
-/// Alvo da correção.
+/// Fix target.
 const TARGET_BOARD: u64 = 53;
 const TARGET_VERSION: &str = "1.0.3";
 const TARGET_BUILD: u64 = 222;
 
-/// Endereço do verificador Ed25519 (FUN_3004a1b0) no firmware 1.0.3-222.
+/// Ed25519 verifier (FUN_3004a1b0) in firmware 1.0.3-222.
 const VERIFIER_ADDR: u32 = 0x3004_a1b0;
-/// Palavra original na entrada do verificador: `push {...}` = f0 b5 1f 46 (LE).
+/// Original word at the verifier entry: `push {...}` = f0 b5 1f 46 (LE).
 const VERIFIER_ORIG_WORD: u32 = 0x461f_b5f0;
-/// `movs r0,#0 ; bx lr` = 00 20 70 47 (LE) -> sempre retorna 0 (assinatura "válida").
+/// `movs r0,#0 ; bx lr` = 00 20 70 47 (LE) -> always returns 0 ("signature valid").
 const VERIFIER_BYPASS_WORD: u32 = 0x4770_2000;
 
 #[derive(Parser)]
-#[command(name = "kl-tool", version, about = "Ferramenta de rede da Key Light")]
+#[command(name = "kl-tool", version, about = "Key Light network tool")]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -36,30 +36,30 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Lê /elgato/accessory-info e avalia compatibilidade.
+    /// Read /elgato/accessory-info and assess compatibility.
     Probe {
         #[arg(long, default_value = "192.168.178.51")]
         host: String,
     },
-    /// Salva info/settings/wifi em arquivos JSON (não é backup do firmware).
+    /// Save info/settings/wifi as JSON files (not a firmware backup).
     Backup {
         #[arg(long, default_value = "192.168.178.51")]
         host: String,
         #[arg(long, default_value = "backups")]
         out: PathBuf,
     },
-    /// Neutraliza o verificador de assinatura (EXPERIMENTAL). Dry-run sem --yes.
+    /// Neutralize the signature verifier (EXPERIMENTAL). Dry-run without --yes.
     Bypass {
         #[arg(long, default_value = "192.168.178.51")]
         host: String,
-        /// Restaura a palavra original em vez de aplicar o bypass.
+        /// Restore the original word instead of applying the bypass.
         #[arg(long)]
         restore: bool,
-        /// Executa de verdade (sem isto, só mostra o que faria).
+        /// Actually execute (without this, only prints what it would do).
         #[arg(long)]
         yes: bool,
     },
-    /// Grava a imagem patchada via OTA (EXPERIMENTAL). Dry-run sem --yes.
+    /// Write the patched image via OTA (EXPERIMENTAL). Dry-run without --yes.
     Flash {
         #[arg(long, default_value = "192.168.178.51")]
         host: String,
@@ -98,9 +98,9 @@ fn main() -> Result<()> {
 fn fetch_info(host: &str) -> Result<AccessoryInfo> {
     let r = http::get(host, "/elgato/accessory-info")?;
     if r.status != 200 {
-        bail!("accessory-info respondeu HTTP {}", r.status);
+        bail!("accessory-info returned HTTP {}", r.status);
     }
-    serde_json::from_slice(&r.body).context("JSON de accessory-info inválido")
+    serde_json::from_slice(&r.body).context("invalid accessory-info JSON")
 }
 
 fn cmd_probe(host: &str) -> Result<()> {
@@ -110,21 +110,25 @@ fn cmd_probe(host: &str) -> Result<()> {
     let ver = info.firmware_version.unwrap_or_default();
     let build = info.firmware_build_number.unwrap_or(0);
     println!("host               {host}");
-    println!("dispositivo        {name}");
-    if let Some(sn) = info.serial_number { println!("serial             {sn}"); }
+    println!("device             {name}");
+    if let Some(sn) = info.serial_number {
+        println!("serial             {sn}");
+    }
     println!("board type         {board}");
     println!("firmware           {ver}-{build}");
     println!();
     let board_ok = board == TARGET_BOARD;
     let ver_ok = ver == TARGET_VERSION && build == TARGET_BUILD;
     if board_ok && ver_ok {
-        println!("✓ COMPATÍVEL: Key Light board 53 rodando 1.0.3-222. A correção vale para esta build.");
+        println!(
+            "[OK] COMPATIBLE: Key Light board 53 running 1.0.3-222. The fix matches this build."
+        );
     } else if board_ok {
-        println!("⚠ É board 53, mas roda {ver}-{build}, não 1.0.3-222.");
-        println!("  Os endereços da correção são por-build. NÃO grave a imagem 222 aqui:");
-        println!("  ou faça a luz voltar p/ 222, ou refaça a RE para a build atual.");
+        println!("[!] It is board 53, but running {ver}-{build}, not 1.0.3-222.");
+        println!("    The fix addresses are per-build. Do NOT flash the 222 image here:");
+        println!("    either bring the light back to 222, or redo the RE for the current build.");
     } else {
-        println!("✗ board {board} não é o alvo (esperado 53). Esta ferramenta é só p/ a Key Light MK.1.");
+        println!("[x] board {board} is not the target (expected 53). This tool is for the Key Light MK.1 only.");
     }
     Ok(())
 }
@@ -141,71 +145,103 @@ fn cmd_backup(host: &str, out: &std::path::Path) -> Result<()> {
             Ok(r) if r.status == 200 => {
                 let dst = out.join(file);
                 std::fs::write(&dst, &r.body)?;
-                println!("salvo {}", dst.display());
+                println!("saved {}", dst.display());
             }
-            Ok(r) => println!("pulo {path}: HTTP {}", r.status),
-            Err(e) => println!("pulo {path}: {e}"),
+            Ok(r) => println!("skip {path}: HTTP {}", r.status),
+            Err(e) => println!("skip {path}: {e}"),
         }
     }
     println!();
-    println!("NOTA: a API HTTP é de escrita (OTA); não há leitura do firmware pela rede.");
-    println!("Um backup REAL da imagem em execução exige dump SPI/UART no hardware.");
-    println!("A imagem 1.0.3-222 de fábrica você já tem do instalador do Control Center.");
+    println!("NOTE: the HTTP API is write-only (OTA); there is no firmware read over the network.");
+    println!("A REAL backup of the running image needs a SPI/UART dump on the hardware.");
+    println!("The factory 1.0.3-222 image you already have from the Control Center installer.");
     Ok(())
 }
 
 fn cmd_bypass(host: &str, restore: bool, yes: bool) -> Result<()> {
-    let word = if restore { VERIFIER_ORIG_WORD } else { VERIFIER_BYPASS_WORD };
+    let word = if restore {
+        VERIFIER_ORIG_WORD
+    } else {
+        VERIFIER_BYPASS_WORD
+    };
     let at = format!("ATSE={:08X}[{:08X}]", VERIFIER_ADDR, word);
-    println!("=== BYPASS DE ASSINATURA (EXPERIMENTAL / RTL8195A não testado) ===");
-    println!("alvo               verificador FUN_3004a1b0 @ 0x{VERIFIER_ADDR:08x}");
-    println!("ação               {}", if restore { "RESTAURAR original" } else { "escrever movs r0,#0; bx lr (retorna 'válido')" });
-    println!("leitura (confere)  POST /elgato/uart  body: ATSD={VERIFIER_ADDR:08X}");
-    println!("escrita (poke)     POST /elgato/uart  body: {at}");
+    println!("=== SIGNATURE BYPASS (EXPERIMENTAL / untested on RTL8195A) ===");
+    println!("target             verifier FUN_3004a1b0 @ 0x{VERIFIER_ADDR:08x}");
+    println!(
+        "action             {}",
+        if restore {
+            "RESTORE original"
+        } else {
+            "write movs r0,#0; bx lr (returns 'valid')"
+        }
+    );
+    println!("read (confirm)     POST /elgato/uart  body: ATSD={VERIFIER_ADDR:08X}");
+    println!("write (poke)       POST /elgato/uart  body: {at}");
     println!();
     if !yes {
-        println!("DRY-RUN. Nada foi enviado. Reenvie com --yes para executar de verdade.");
-        println!("Antes: confirme UART de recuperação em mãos e backup dos settings (kl-tool backup).");
+        println!("DRY-RUN. Nothing sent. Re-run with --yes to actually execute.");
+        println!(
+            "First: confirm UART recovery is ready and settings are backed up (kl-tool backup)."
+        );
         return Ok(());
     }
-    // checagem de compatibilidade antes de qualquer escrita
+    // compatibility check before any write
     let info = fetch_info(host)?;
     if info.hardware_board_type != Some(TARGET_BOARD)
         || info.firmware_build_number != Some(TARGET_BUILD)
     {
-        bail!("recusado: a luz não está em board 53 / build 222. Rode `probe` primeiro.");
+        bail!("refused: the light is not board 53 / build 222. Run `probe` first.");
     }
-    println!("[1/2] lendo palavra atual em 0x{VERIFIER_ADDR:08x} (ATSD)…");
-    let r = http::request(host, "POST", "/elgato/uart", Some(format!("ATSD={VERIFIER_ADDR:08X}").as_bytes()))?;
-    println!("      resposta HTTP {} / {} bytes: {}", r.status, r.body.len(),
-             String::from_utf8_lossy(&r.body).trim());
-    println!("[2/2] escrevendo (ATSE)…");
+    println!("[1/2] reading current word at 0x{VERIFIER_ADDR:08x} (ATSD)…");
+    let r = http::request(
+        host,
+        "POST",
+        "/elgato/uart",
+        Some(format!("ATSD={VERIFIER_ADDR:08X}").as_bytes()),
+    )?;
+    println!(
+        "      HTTP {} / {} bytes: {}",
+        r.status,
+        r.body.len(),
+        String::from_utf8_lossy(&r.body).trim()
+    );
+    println!("[2/2] writing (ATSE)…");
     let r = http::request(host, "POST", "/elgato/uart", Some(at.as_bytes()))?;
-    println!("      resposta HTTP {} / {} bytes: {}", r.status, r.body.len(),
-             String::from_utf8_lossy(&r.body).trim());
+    println!(
+        "      HTTP {} / {} bytes: {}",
+        r.status,
+        r.body.len(),
+        String::from_utf8_lossy(&r.body).trim()
+    );
     println!();
-    println!("Se a resposta não confirmar a escrita, o formato do corpo do /elgato/uart");
-    println!("pode diferir no RTL8195A — ajuste em http/main e tente de novo (sem pânico).");
+    println!("If the response does not confirm the write, the /elgato/uart body format may");
+    println!("differ on the RTL8195A — adjust in http/main and retry (no panic).");
     Ok(())
 }
 
 fn cmd_flash(host: &str, image: &std::path::Path, yes: bool) -> Result<()> {
-    let img = std::fs::read(image).with_context(|| format!("lendo {}", image.display()))?;
-    println!("=== GRAVAÇÃO OTA (EXPERIMENTAL) ===");
+    let img = std::fs::read(image).with_context(|| format!("reading {}", image.display()))?;
+    println!("=== OTA FLASH (EXPERIMENTAL) ===");
     println!("host               {host}");
-    println!("imagem             {} ({} bytes)", image.display(), img.len());
-    println!("fluxo              PUT /elgato/firmware-update/prepare");
-    println!("                   PUT /elgato/firmware-update/data   (em blocos)");
+    println!(
+        "image              {} ({} bytes)",
+        image.display(),
+        img.len()
+    );
+    println!("flow               PUT /elgato/firmware-update/prepare");
+    println!("                   PUT /elgato/firmware-update/data   (in blocks)");
     println!("                   PUT /elgato/firmware-update/execute");
     println!();
-    println!("Pré-requisito: o bypass de assinatura precisa estar aplicado (a imagem não é");
-    println!("validamente assinada). Rode `kl-tool bypass --yes` antes.");
+    println!("Prerequisite: the signature bypass must be applied first (the image is not");
+    println!("validly signed). Run `kl-tool bypass --yes` before this.");
     println!();
     if !yes {
-        println!("DRY-RUN. Nada foi enviado. A gravação real NÃO está implementada com segurança");
-        println!("suficiente neste estágio (risco de brick). Veja docs/FLASHING.md.");
+        println!("DRY-RUN. Nothing sent. Real flashing is NOT implemented with enough safety");
+        println!("at this stage (brick risk). See docs/FLASHING.md.");
         return Ok(());
     }
-    bail!("gravação real desabilitada por segurança nesta versão. Remova esta trava só quando \
-           tiver validado o bypass e o OTA em bancada, com UART de recuperação.");
+    bail!(
+        "real flashing is disabled for safety in this version. Remove this guard only once \
+         the bypass and OTA are validated on the bench, with UART recovery ready."
+    );
 }

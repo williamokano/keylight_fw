@@ -3,7 +3,7 @@ name = "kl-tool"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Fala com a Key Light pela rede: probe de compatibilidade, backup, bypass de assinatura (HTTP) e gravação (EXPERIMENTAL, dry-run por padrão)."
+description = "Talks to the Key Light over the network: compatibility probe, backup, signature bypass (HTTP) and flashing (EXPERIMENTAL, dry-run by default)."
 
 [[bin]]
 name = "kl-tool"

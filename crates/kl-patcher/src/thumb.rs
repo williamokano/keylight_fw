@@ -1,19 +1,19 @@
-//! Codificação/decodificação das poucas instruções Thumb-2 que o patcher precisa.
-//! Referência: ARMv7-M ARM, encoding T1 de BL e o NOP de 16 bits.
+//! Encoding/decoding of the few Thumb-2 instructions the patcher needs.
+//! Reference: ARMv7-M ARM, BL encoding T1 and the 16-bit NOP.
 
-/// NOP Thumb de 16 bits (0xBF00) em little-endian.
+/// 16-bit Thumb NOP (0xBF00), little-endian (file order).
 pub const NOP16: [u8; 2] = [0x00, 0xBF];
 
-/// Codifica `BL <target>` (T1, 32 bits) a partir do endereço da instrução.
-/// `pc` é o endereço onde a instrução fica; `target` o destino (par).
-/// Retorna os 4 bytes em little-endian (ordem de arquivo).
+/// Encode `BL <target>` (T1, 32-bit) given the instruction address.
+/// `pc` is the address the instruction sits at; `target` the (even) destination.
+/// Returns the 4 bytes in little-endian (file order).
 pub fn encode_bl(pc: u32, target: u32) -> anyhow::Result<[u8; 4]> {
     let off = (target as i64) - (pc as i64 + 4);
     if off % 2 != 0 {
-        anyhow::bail!("alvo do BL não é par: 0x{target:08x}");
+        anyhow::bail!("BL target is not even: 0x{target:08x}");
     }
     if !(-(1 << 24)..(1 << 24)).contains(&off) {
-        anyhow::bail!("BL fora de alcance (±16 MiB): offset {off}");
+        anyhow::bail!("BL out of range (±16 MiB): offset {off}");
     }
     let off = off as u32 & 0x01FF_FFFF; // 25 bits
     let s = (off >> 24) & 1;
@@ -33,7 +33,7 @@ pub fn encode_bl(pc: u32, target: u32) -> anyhow::Result<[u8; 4]> {
     ])
 }
 
-/// Decodifica um `BL` T1 (4 bytes LE) para o endereço de destino.
+/// Decode a `BL` T1 (4 LE bytes) to its destination address.
 pub fn decode_bl(bytes: [u8; 4], pc: u32) -> u32 {
     let hw1 = u16::from_le_bytes([bytes[0], bytes[1]]) as u32;
     let hw2 = u16::from_le_bytes([bytes[2], bytes[3]]) as u32;
@@ -57,17 +57,17 @@ mod tests {
 
     #[test]
     fn bl_roundtrip_firmware_site() {
-        // O BL real no firmware: 0x30000434 -> 0x30000346, bytes ff f7 87 ff.
+        // The real BL in the firmware: 0x30000434 -> 0x30000346, bytes ff f7 87 ff.
         let pc = 0x3000_0434;
         let target = 0x3000_0346;
         let bytes = encode_bl(pc, target).unwrap();
-        assert_eq!(bytes, [0xff, 0xf7, 0x87, 0xff], "encode BL do firmware");
-        assert_eq!(decode_bl(bytes, pc), target, "decode BL do firmware");
+        assert_eq!(bytes, [0xff, 0xf7, 0x87, 0xff], "encode firmware BL");
+        assert_eq!(decode_bl(bytes, pc), target, "decode firmware BL");
     }
 
     #[test]
     fn bl_to_stub() {
-        // Redirecionar a chamada para o stub anexado em 0x30088000.
+        // Redirect the call to the stub appended at 0x30088000.
         let pc = 0x3000_0434;
         let target = 0x3008_8000;
         let bytes = encode_bl(pc, target).unwrap();

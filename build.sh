@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pipeline completo: compila o stub -> extrai -> patcha (detour) -> verifica -> valida por emulação.
+# Full pipeline: build the stub -> extract -> patch (detour) -> verify -> validate by emulation.
 set -euo pipefail
 cd "$(dirname "$0")"
 . "$HOME/.cargo/env" 2>/dev/null || true
@@ -8,25 +8,25 @@ FW="${1:-firmware/Firmware_Key_Light.bin}"
 OUTDIR=out; mkdir -p "$OUTDIR"
 REL=firmware-fix/target/thumbv7m-none-eabi/release
 
-echo "==> [1/5] compilando o stub (thumbv7m)"
+echo "==> [1/5] building the stub (thumbv7m)"
 ( cd firmware-fix && cargo build --release )
 "$OBJCOPY" -O binary "$REL/kl-firmware-fix" firmware-fix/stub.bin
 echo "    stub.bin: $(wc -c < firmware-fix/stub.bin) bytes"
 
-echo "==> [2/5] compilando as ferramentas de host"
+echo "==> [2/5] building the host tools"
 cargo build --release
 
-echo "==> [3/5] inspecionando o firmware"
+echo "==> [3/5] inspecting the firmware"
 ./target/release/kl-patcher inspect "$FW"
 
-echo "==> [4/5] aplicando o patch (detour) e verificando"
+echo "==> [4/5] applying the patch (detour) and verifying"
 ./target/release/kl-patcher patch "$FW" -o "$OUTDIR/keylight-patched.bin" --strategy detour --stub firmware-fix/stub.bin
 ./target/release/kl-patcher verify "$FW" "$OUTDIR/keylight-patched.bin"
 
-echo "==> [5/5] validando a LÓGICA da correção por emulação"
+echo "==> [5/5] validating the fix LOGIC by emulation"
 ( cd firmware-fix && cargo build --release --features validate )
 "$OBJCOPY" -O binary "$REL/kl-firmware-fix" "$REL/kl-firmware-fix-validate.bin"
 python3 validate/emulate.py "$REL/kl-firmware-fix-validate.bin"
 
-echo "==> OK. Imagem patchada em $OUTDIR/keylight-patched.bin"
-echo "    (gravar exige o bypass de assinatura — ver docs/FLASHING.md)"
+echo "==> OK. Patched image at $OUTDIR/keylight-patched.bin"
+echo "    (flashing needs the signature bypass — see docs/FLASHING.md)"

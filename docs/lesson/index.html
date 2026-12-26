@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Firmware patching in practice</title>
+<meta name="claude:search" content="Interactive, animated explainer on ARM Cortex-M (Thumb-2) firmware patching, using the Elgato Key Light as a real case. Teaches code caves, function detours (hooks), why there is no cave space in this binary and how to extend the image, plus the Ed25519 signature barrier and the HTTP bypass. Has a byte decoder, a step-by-step detour animation, a cave scanner, and shows the actual reconnect fix in Rust validated by emulation. For people who know computer architecture but not reverse engineering.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#eceef1; --surface:#ffffff; --surface-2:#f4f6f8; --ink:#141c24;
+    --muted:#5a6b78; --line:#d7dde3; --line-2:#e6eaef;
+    --accent:#0e7f94; --accent-soft:#d4eef2;
+    --warn:#b45309; --bad:#d23b3b; --good:#1f8a4c;
+    --code-bg:#0f1720; --code-ink:#e8eef5; --code-dim:#7f93a6;
+    --disp:"IBM Plex Sans", system-ui, sans-serif;
+    --body:"IBM Plex Sans", system-ui, sans-serif;
+    --mono:"IBM Plex Mono", ui-monospace, Menlo, monospace;
+    --maxw:780px; --radius:14px;
+    color-scheme:light;
+  }
+  @media (prefers-color-scheme:dark){ :root:not([data-theme="light"]){
+    --bg:#0b1016; --surface:#121a22; --surface-2:#0f161d; --ink:#e7eef5;
+    --muted:#92a3b2; --line:#263340; --line-2:#1c2731;
+    --accent:#3fc8dd; --accent-soft:#113038;
+    --warn:#e8992e; --bad:#f06565; --good:#49c47d;
+    --code-bg:#0a1119; --code-ink:#e8eef5; --code-dim:#6d8295;
+    color-scheme:dark;
+  }}
+  :root[data-theme="dark"]{
+    --bg:#0b1016; --surface:#121a22; --surface-2:#0f161d; --ink:#e7eef5;
+    --muted:#92a3b2; --line:#263340; --line-2:#1c2731;
+    --accent:#3fc8dd; --accent-soft:#113038;
+    --warn:#e8992e; --bad:#f06565; --good:#49c47d;
+    --code-bg:#0a1119; --code-ink:#e8eef5; --code-dim:#6d8295;
+    color-scheme:dark;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{background:var(--bg); color:var(--ink); font-family:var(--body); line-height:1.6; -webkit-font-smoothing:antialiased; font-size:17px}
+  .wrap{max-width:var(--maxw); margin:0 auto; padding:0 20px}
+  h1,h2,h3{font-family:var(--disp); line-height:1.15; text-wrap:balance; font-weight:700; letter-spacing:-.01em}
+  h2{font-size:clamp(1.5rem,4vw,2.1rem); margin:0 0 .3em}
+  h3{font-size:1.18rem; margin:1.8em 0 .4em; font-weight:600}
+  p{margin:.7em 0}
+  code,.mono{font-family:var(--mono)}
+  a{color:var(--accent)}
+  .muted{color:var(--muted)}
+  header.hero{padding:64px 0 32px; border-bottom:1px solid var(--line)}
+  .eyebrow{font-family:var(--mono); font-size:.8rem; letter-spacing:.12em; text-transform:uppercase; color:var(--accent); font-weight:600}
+  header.hero h1{font-size:clamp(2rem,6.5vw,3.1rem); margin:.25em 0 .35em}
+  header.hero p.lead{font-size:1.18rem; color:var(--muted); max-width:62ch}
+  .chip-row{display:flex; flex-wrap:wrap; gap:8px; margin-top:22px}
+  .chip{font-family:var(--mono); font-size:.78rem; padding:5px 10px; border:1px solid var(--line); border-radius:999px; background:var(--surface); color:var(--muted)}
+  .chip b{color:var(--ink); font-weight:600}
+  section{padding:40px 0; border-bottom:1px solid var(--line-2)}
+  .step-no{font-family:var(--mono); font-size:.82rem; color:var(--accent); font-weight:600; letter-spacing:.06em}
+  .card{background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); padding:20px}
+  .note{border-left:3px solid var(--accent); background:var(--surface-2); padding:12px 16px; border-radius:0 10px 10px 0; margin:1.1em 0; font-size:.96rem}
+  .note.warn{border-left-color:var(--warn)}
+  .note.bad{border-left-color:var(--bad)}
+  .note.good{border-left-color:var(--good)}
+  .note b{font-weight:600}
+  pre.code{background:var(--code-bg); color:var(--code-ink); border-radius:12px; padding:16px 18px; overflow-x:auto; font-family:var(--mono); font-size:.86rem; line-height:1.55; margin:1.1em 0}
+  pre.code .dim{color:var(--code-dim)} pre.code .hl{color:#ffd479} pre.code .bad{color:#ff8a8a} pre.code .good{color:#7ee0a3} pre.code .acc{color:#6fe3f2}
+  .controls{display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:14px 0}
+  button.btn{font-family:var(--body); font-size:.92rem; font-weight:600; color:var(--ink); background:var(--surface); border:1px solid var(--line); padding:9px 16px; border-radius:10px; cursor:pointer; transition:border-color .15s, background .15s, transform .05s}
+  button.btn:hover{border-color:var(--accent)}
+  button.btn:active{transform:translateY(1px)}
+  button.btn.primary{background:var(--accent); border-color:var(--accent); color:#04222a}
+  button.btn:focus-visible, a:focus-visible{outline:2px solid var(--accent); outline-offset:2px}
+  button.btn[disabled]{opacity:.45; cursor:default}
+  .bytes{display:flex; flex-wrap:wrap; gap:8px; font-family:var(--mono)}
+  .byte{width:58px; height:58px; display:flex; flex-direction:column; align-items:center; justify-content:center; border:1px solid var(--line); border-radius:10px; background:var(--surface-2); font-size:1.15rem; font-weight:600; position:relative; transition:background .3s, color .3s, border-color .3s}
+  .byte small{font-size:.6rem; color:var(--muted); font-weight:400; margin-top:2px}
+  .byte.on{background:var(--accent-soft); border-color:var(--accent)}
+  .decode-out{margin-top:16px; min-height:2.4em}
+  .pill{display:inline-block; font-family:var(--mono); font-size:.82rem; padding:3px 9px; border-radius:7px; background:var(--surface-2); border:1px solid var(--line); margin:3px 4px 0 0}
+  .arrow{color:var(--accent); font-weight:700}
+  .memmap{display:flex; flex-direction:column; gap:6px; font-family:var(--mono); font-size:.82rem}
+  .band{display:flex; justify-content:space-between; align-items:center; padding:12px 14px; border-radius:10px; border:1px solid var(--line); background:var(--surface-2); gap:10px}
+  .band .addr{color:var(--muted)}
+  .band .lbl{font-family:var(--body); font-weight:600; font-size:.92rem}
+  .band.sdram{border-color:var(--accent); background:var(--accent-soft)}
+  .band.rom{opacity:.7}
+  .band .tag{font-family:var(--body); font-size:.72rem; color:var(--muted)}
+  .stage{position:relative; background:var(--code-bg); border-radius:12px; padding:16px; overflow:hidden}
+  .asm-col{font-family:var(--mono); font-size:.82rem; color:var(--code-dim); display:flex; flex-direction:column; gap:3px}
+  .asm{padding:4px 8px; border-radius:6px; color:var(--code-ink); white-space:nowrap; transition:background .25s, color .25s, transform .25s, opacity .25s}
+  .asm .a{color:var(--code-dim)}
+  .asm.target{background:#3a1d22; color:#ffb4b4}
+  .asm.jump{background:#0c3a44; color:#7fe9f7}
+  .asm.exec{background:#123a24; color:#8fe6ab}
+  .asm.flow{box-shadow:inset 0 0 0 1px var(--accent)}
+  .cave{margin-top:12px; border:1px dashed #3a5663; border-radius:10px; padding:10px 12px; background:#0b2026}
+  .cave .cap{font-family:var(--body); font-size:.72rem; color:#6fe3f2; text-transform:uppercase; letter-spacing:.08em; margin-bottom:6px}
+  .cave.ghost{opacity:.35; filter:grayscale(.4)}
+  .pc{display:inline-block; width:0; height:0; border-top:5px solid transparent; border-bottom:5px solid transparent; border-left:8px solid var(--accent); margin-right:6px; vertical-align:middle; opacity:0; transition:opacity .2s}
+  .asm.flow .pc{opacity:1}
+  .stepcap{font-size:.95rem; color:var(--muted); margin-top:12px; min-height:3em}
+  .stepcap b{color:var(--ink)}
+  .ribbon-wrap{overflow-x:auto}
+  canvas.ribbon{display:block; width:100%; height:64px; border-radius:10px; border:1px solid var(--line); background:var(--surface-2)}
+  .legend{display:flex; flex-wrap:wrap; gap:14px; font-size:.82rem; color:var(--muted); margin-top:10px}
+  .legend span{display:inline-flex; align-items:center; gap:6px}
+  .sw{width:12px; height:12px; border-radius:3px; display:inline-block}
+  .kgrid{display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin:1.2em 0}
+  .kcard{background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:14px}
+  .kcard .big{font-family:var(--mono); font-size:1.35rem; font-weight:600; color:var(--accent)}
+  .kcard .cap{font-size:.82rem; color:var(--muted); margin-top:2px}
+  ol.steps{counter-reset:s; list-style:none; padding:0; margin:1.2em 0}
+  ol.steps li{position:relative; padding:12px 12px 12px 52px; border:1px solid var(--line); border-radius:12px; background:var(--surface); margin-bottom:10px}
+  ol.steps li::before{counter-increment:s; content:counter(s); position:absolute; left:12px; top:12px; width:28px; height:28px; border-radius:8px; background:var(--accent); color:#04222a; font-family:var(--mono); font-weight:600; display:flex; align-items:center; justify-content:center; font-size:.9rem}
+  .toggle{position:fixed; top:12px; right:12px; z-index:20}
+  footer{padding:40px 0 70px; color:var(--muted); font-size:.9rem}
+  .reveal{opacity:0; transform:translateY(14px); transition:opacity .6s ease, transform .6s ease}
+  .reveal.in{opacity:1; transform:none}
+  @media (prefers-reduced-motion:reduce){ .reveal{opacity:1; transform:none; transition:none} .asm,.byte{transition:none} }
+</style>
+</head>
+<body>
+<div class="toggle"><button class="btn" id="themeBtn" aria-label="Toggle theme">◐ theme</button></div>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="eyebrow">Reverse engineering · real case</div>
+    <h1>How a firmware patch is made</h1>
+    <p class="lead">A visual tour through <b>code caves</b>, <b>function detours</b>, and why — on this Elgato Key Light — none of that fits, so you have to <b>extend the image</b>. All grounded in the real machine code pulled from the chip.</p>
+    <div class="chip-row">
+      <span class="chip"><b>SoC</b> Realtek RTL8195A · Cortex-M3</span>
+      <span class="chip"><b>ISA</b> Thumb-2</span>
+      <span class="chip"><b>FW</b> 1.0.3-222</span>
+      <span class="chip"><b>Bug</b> one-shot reconnect</span>
+    </div>
+  </div>
+</header>
+
+<main>
+
+<!-- 0 -->
+<section class="reveal">
+  <div class="wrap">
+    <div class="step-no">00 · WHERE THE CODE LIVES</div>
+    <h2>First, the memory map</h2>
+    <p>The CPU doesn't "understand" the firmware — it just executes bytes starting at an address. Patching is changing some of those bytes. To know <em>which</em> byte, you need to know where each thing lives. On your light there are four regions:</p>
+    <div class="memmap" style="margin-top:16px">
+      <div class="band rom"><span><span class="lbl">Boot ROM</span> <span class="tag">Realtek WLAN driver — not in the .bin</span></span><span class="addr">0x1010_0000</span></div>
+      <div class="band"><span><span class="lbl">SRAM</span> <span class="tag">startup + part of the driver (Section 0)</span></span><span class="addr">0x1000_6000</span></div>
+      <div class="band sdram"><span><span class="lbl">SDRAM — the Elgato/HomeKit app</span> <span class="tag">★ this is where the reconnect bug lives</span></span><span class="addr">0x3000_0000</span></div>
+      <div class="band"><span><span class="lbl">SPI flash (XIP)</span> <span class="tag">code executed straight from flash</span></span><span class="addr">0x9800_0000</span></div>
+    </div>
+    <div class="note">We found these bases by <b>correlating pointers</b>: the offset between the flat file address and the real address is constant, and hundreds of pointers landed on <code>0x30000000</code>. That's how you "anchor" a raw, headerless blob.</div>
+  </div>
+</section>
+
+<!-- 1 -->
+<section class="reveal">
+  <div class="wrap">
+    <div class="step-no">01 · THE ATOM OF A PATCH</div>
+    <h2>A patch is just changing bytes</h2>
+    <p>At the heart of the job loop, these 4 bytes in the file (offset <code>0x22F94</code>, address <code>0x30000434</code>) are the instruction that <b>disables</b> the reconnect timer after a single attempt. That's the whole bug. Click to decode:</p>
+    <div class="card" style="margin-top:14px">
+      <div class="bytes" id="bytes">
+        <div class="byte" data-i="0">ff<small>byte 0</small></div>
+        <div class="byte" data-i="1">f7<small>byte 1</small></div>
+        <div class="byte" data-i="2">87<small>byte 2</small></div>
+        <div class="byte" data-i="3">ff<small>byte 3</small></div>
+      </div>
+      <div class="controls">
+        <button class="btn primary" id="decodeBtn">Decode instruction ▸</button>
+        <button class="btn" id="decodeReset">clear</button>
+      </div>
+      <div class="decode-out mono" id="decodeOut"><span class="muted">Thumb-2: two 16-bit halves, not obvious to the eye.</span></div>
+    </div>
+    <div class="note"><b>Why it matters:</b> a <code>BL</code> ("branch-and-link", the ARM <code>call</code>) has the jump offset spread across several bit fields. Re-assembling <code>bl 0x30000346</code> yields exactly <code>ff f7 87 ff</code> — the round-trip is what proves you <em>understood</em> the byte, not guessed.</div>
+  </div>
+</section>
+
+<!-- 2 -->
+<section class="reveal">
+  <div class="wrap">
+    <div class="step-no">02 · THE CLASSIC IDEA</div>
+    <h2>Code cave: empty space in the binary</h2>
+    <p>Swapping <em>one</em> instruction for another of the same size is easy. The problem is when you want <b>more</b> code than fits in place. The classic trick: find a "hole" in the binary — typically a long run of <code>0xFF</code> or <code>0x00</code> (alignment padding the linker leaves between sections) — and write your new code there. That hole is the <b>code cave</b>.</p>
+    <p>It disturbs nothing because nobody executes it: it's just filler. You "adopt" it as if it were a function of yours.</p>
+    <div class="note">Think of a finished building: the code cave is an empty room nobody uses. You furnish it and move in, without knocking down a wall.</div>
+  </div>
+</section>
+
+<!-- 3 -->
+<section class="reveal">
+  <div class="wrap">
+    <div class="step-no">03 · THE HOOK</div>
+    <h2>Function detour (hook): redirect the flow</h2>
+    <p>With the cave furnished, you <b>redirect</b> execution to it. You replace the original instruction with a jump to your code; at the end, you jump back to where you left off. That's a <em>detour</em> (or <em>hook</em>). Step through it:</p>
+
+    <div class="stage" style="margin-top:14px">
+      <div class="asm-col" id="asmCol">
+        <div class="asm" data-k="a"><span class="pc"></span><span class="a">0x3000042e</span>  bl 0x300002ec       <span class="a">; 1 reconnect attempt</span></div>
+        <div class="asm" data-k="b"><span class="pc"></span><span class="a">0x30000432</span>  mov r0, r5          <span class="a">; r0 = timer pointer</span></div>
+        <div class="asm target" data-k="c" id="siteLine"><span class="pc"></span><span class="a">0x30000434</span>  bl 0x30000346       <span class="a">; DISABLES the timer  ← the bug</span></div>
+        <div class="asm" data-k="d"><span class="pc"></span><span class="a">0x30000438</span>  ... reboot block</div>
+      </div>
+      <div class="cave ghost" id="caveBox">
+        <div class="cap">code cave · your code</div>
+        <div class="asm-col">
+          <div class="asm" data-c="0">if (still_disconnected())</div>
+          <div class="asm" data-c="1">    arm_timer(r5, now(), 3000);     <span class="a">; try again in 3s</span></div>
+          <div class="asm" data-c="2">else disable(r5);                   <span class="a">; reconnected → original behavior</span></div>
+          <div class="asm" data-c="3">jump back to 0x30000438</div>
+        </div>
+      </div>
+      <div class="stepcap" id="stepCap"><b>Initial state.</b> The red instruction is the bug: it always turns the timer off. Click "Step ▸".</div>
+    </div>
+    <div class="controls">
+      <button class="btn" id="dPrev">◂ Back</button>
+      <button class="btn primary" id="dNext">Step ▸</button>
+      <button class="btn" id="dAuto">▸ Auto</button>
+    </div>
+  </div>
+</section>
+
+<!-- 4 -->
+<section class="reveal">
+  <div class="wrap">
+    <div class="step-no">04 · THE PLOT TWIST</div>
+    <h2>…except there's no cave in this binary</h2>
+    <p>The detour needs a hole large enough. So I scanned the entire SDRAM region for runs of <code>0xFF</code>. Here's the result — each column is a chunk of the binary:</p>
+    <div class="ribbon-wrap">
+      <canvas class="ribbon" id="ribbon" width="1200" height="64" aria-label="Ribbon representing the binary: densely packed with code, no padding holes"></canvas>
+    </div>
+    <div class="legend">
+      <span><i class="sw" style="background:var(--accent)"></i> code/data</span>
+      <span><i class="sw" style="background:#e9edf1; border:1px solid var(--line)"></i> cave (0xFF ≥ 64 B)</span>
+    </div>
+    <div class="controls"><button class="btn primary" id="scanBtn">Scan for caves ▸</button></div>
+    <div class="note bad" id="scanOut"><b>Actual scan result:</b> no run of <code>0xFF</code> of 64 bytes or more. The image is densely packed — <b>there is no empty room to furnish</b>.</div>
+    <p>This is common in firmware tuned to fit a small flash: the linker wastes no space. With no cave, the classic detour has nowhere to point.</p>
+  </div>
+</section>
+
+<!-- 5 -->
+<section class="reveal">
+  <div class="wrap">
+    <div class="step-no">05 · THE WAY OUT</div>
+    <h2>Extend the image</h2>
+    <p>If there's no hole <em>inside</em>, you make room <b>at the end</b>: append bytes after the last byte of the image and point the detour there. Conceptually simple; the cost is in the consequences.</p>
+
+    <div class="stage" style="margin-top:14px; background:var(--surface-2); border:1px solid var(--line)">
+      <div id="extDiagram" style="display:flex; align-items:stretch; gap:4px; height:46px; font-family:var(--mono); font-size:.7rem">
+        <div style="flex:7; background:var(--accent); border-radius:8px 0 0 8px; display:flex; align-items:center; justify-content:center; color:#04222a; font-weight:600">original image (698,773 B)</div>
+        <div id="extNew" style="flex:0; overflow:hidden; background:var(--good); border-radius:0 8px 8px 0; display:flex; align-items:center; justify-content:center; color:#04170c; font-weight:600; transition:flex .7s ease; white-space:nowrap">+ your code</div>
+      </div>
+      <div class="stepcap" style="margin-top:10px" id="extCap">The image ends at offset <code>0xAA995</code> (address <code>0x30087E35</code>). Click to append.</div>
+    </div>
+    <div class="controls"><button class="btn primary" id="extBtn">Append code at the end ▸</button></div>
+
+    <h3>What extending implies</h3>
+    <p>Appending "raw" bytes isn't enough — several metadata fields must agree with the new size, otherwise the light rejects it (or won't boot):</p>
+    <ol class="steps">
+      <li><b>Fix the size in the header.</b> The container has a payload-size field; the RTKWin/section header has its own. If the size doesn't match, the loader reads too much or too little.</li>
+      <li><b>Make sure the end is mapped and executable.</b> The address your code lands at (after <code>0x30087E35</code>) must be inside a valid SDRAM region at runtime — existing only in the file isn't enough.</li>
+      <li><b>Recompute the checksum.</b> A simple 32-bit sum; trivial to redo. This detects corruption, it is not security.</li>
+      <li><b>Redo the signature — the real barrier.</b> Elgato signs with <code>Ed25519(SHA-512(header+payload))</code> using <b>their</b> private key. You only have the public one: verify, not forge.</li>
+    </ol>
+
+    <div class="note warn"><b>The signature can't be "matched".</b> You don't forge Ed25519. What you do is <b>neutralize whoever verifies it</b>: the check runs from writable RAM, and a <code>POST /elgato/uart</code> (an unauthenticated endpoint) does a memory <em>poke</em> that makes verification "return OK". Demonstrated publicly on this chip family.</div>
+
+    <div class="kgrid">
+      <div class="kcard"><div class="big">+1</div><div class="cap">Thumb bit: functions are called with the <b>odd</b> address (bit 0 = Thumb mode).</div></div>
+      <div class="kcard"><div class="big">no_std</div><div class="cap">your new code (C or Rust) has no libc and no SDK linked.</div></div>
+      <div class="kcard"><div class="big">manual FFI</div><div class="cap">you call the firmware functions by the absolute addresses we found.</div></div>
+      <div class="kcard"><div class="big">UART</div><div class="cap">a wrong address can brick it; recovery is via the board's serial pins.</div></div>
+    </div>
+  </div>
+</section>
+
+<!-- 6 -->
+<section class="reveal">
+  <div class="wrap">
+    <div class="step-no">06 · YOUR CODE</div>
+    <h2>Writing the patch in another language</h2>
+    <p>The CPU only wants Thumb-2 bytes — the language is your choice. You write the fix in <b>C or Rust</b>, compile for the <code>thumbv7m-none-eabi</code> target, extract the <code>.text</code> bytes and paste them into the image extension. The firmware functions become hand-addressed pointers:</p>
+    <pre class="code"><span class="dim">// Rust no_std, thumbv7m-none-eabi target — this is the content of the "extended cave"</span>
+<span class="dim">// Addresses = the ones we FOUND in the firmware. The | 1 sets the Thumb bit.</span>
+const <span class="acc">ARM_TIMER</span>: extern "C" fn(*mut u32, u32, u32) = unsafe { transmute(<span class="hl">0x30000381</span>u32) };
+const <span class="acc">DISABLE</span>:   extern "C" fn(*mut u32)           = unsafe { transmute(<span class="hl">0x30000347</span>u32) };
+const <span class="acc">CLOCK</span>:     extern "C" fn() -> u32            = unsafe { transmute(<span class="hl">0x10014d2d</span>u32) };
+
+#[no_mangle]
+pub extern "C" fn <span class="good">reconnect_followup</span>(timer: *mut u32) {
+    if connected() { <span class="bad">DISABLE</span>(timer); }            <span class="dim">// original: stop</span>
+    else { <span class="good">ARM_TIMER</span>(timer, CLOCK(), 3000); }   <span class="dim">// fix: retry in 3s</span>
+}</pre>
+    <p>The extreme of this idea is rewriting the <em>whole</em> firmware — like the <b>key-right</b> project, which swaps the Realtek chip for an ESP32-C3 running open Rust firmware. Not a hook: a full redo.</p>
+  </div>
+</section>
+
+<!-- 7 -->
+<section class="reveal">
+  <div class="wrap">
+    <div class="step-no">07 · THE FULL FLOW</div>
+    <h2>From byte to light, without bricking</h2>
+    <p>Putting it together, the safe order for someone learning:</p>
+    <ol class="steps">
+      <li><b>Read Thumb-2 fluently</b> — assembly next to the decompiled C, until the mapping is second nature.</li>
+      <li><b>Reversible static patch</b> — edit a <em>copy</em> of the <code>.bin</code>, check it in Ghidra. No flashing.</li>
+      <li><b>Emulate before flashing</b> — <code>Unicorn Engine</code> loads the blob at <code>0x30000000</code>, you stub the SDK and run the reconnect loop with the patch. Zero brick risk.</li>
+      <li><b>Extend + re-sign</b> — append the cave, fix sizes, signature bypass over HTTP.</li>
+      <li><b>Flash with a safety net</b> — USB-serial on the recovery UART in hand before any flash.</li>
+    </ol>
+    <div class="note good"><b>The good news:</b> for this light's specific bug, the "minimal" fix is almost a one-instruction patch (swap <em>disable</em> for <em>re-arm</em>). The <em>correct</em> version (retry only while disconnected) is the detour above — and it's the perfect study project, because it touches every concept on this page.</div>
+  </div>
+</section>
+
+<!-- 08 the fix -->
+<section class="reveal">
+  <div class="wrap">
+    <div class="step-no">08 · THE FIX</div>
+    <h2>The repair, in Rust</h2>
+    <p>Remember the patch site (<code>0x30000434</code>) is already a <code>BL</code> — a <em>call</em>? Then we don't even need the classic detour with a jump-back. We just <b>change the call target</b>: instead of calling "disable the timer", it calls <b>our</b> code, appended at the end of the image. Our code takes the timer pointer in <code>r0</code>, decides, and returns with <code>bx lr</code>.</p>
+    <pre class="code"><span class="dim">// firmware-fix/src/main.rs — no_std, compiled for thumbv7m-none-eabi</span>
+#[no_mangle]
+pub extern "C" fn <span class="good">reconnect_followup</span>(timer: u32) {
+    if <span class="acc">wifi_connected</span>() { <span class="bad">disable</span>(timer); }          <span class="dim">// back up: original behavior</span>
+    else { <span class="good">arm_timer</span>(timer, clock(), 3000); }  <span class="dim">// down: try again in 3s</span>
+}</pre>
+    <div class="stage" style="margin-top:4px">
+      <div class="asm-col">
+        <div class="asm" style="color:var(--code-ink)"><span class="a">0x30000434</span>  <span id="bltxt">bl 0x30000346</span>  <span class="a" id="blcmt">; disable (the bug)</span></div>
+      </div>
+      <div class="stepcap" id="blcap">The call points at "disable". Click to redirect it to our code.</div>
+    </div>
+    <div class="controls"><button class="btn primary" id="blbtn">Redirect the call ▸</button></div>
+    <div class="note good">No cave, no jump-back: 4 bytes change (the <code>BL</code> target) and the image gains ~16 bytes at the end (the stub). The rest of the firmware doesn't notice.</div>
+    <script>(function(){var b=document.getElementById('blbtn'),t=document.getElementById('bltxt'),c=document.getElementById('blcmt'),cap=document.getElementById('blcap'),on=false;b.addEventListener('click',function(){on=!on;if(on){t.textContent='bl 0x30088000';t.style.color='var(--good)';c.textContent='; → our reconnect_followup';cap.innerHTML='<b>Redirected.</b> Now the same call enters our Rust code, which re-arms the timer while the light is down.';b.textContent='↩ Revert';}else{t.textContent='bl 0x30000346';t.style.color='';c.textContent='; disable (the bug)';cap.textContent='The call points at "disable". Click to redirect it to our code.';b.textContent='Redirect the call ▸';}});})();</script>
+  </div>
+</section>
+
+<!-- 09 the patcher -->
+<section class="reveal">
+  <div class="wrap">
+    <div class="step-no">09 · THE PATCHER</div>
+    <h2>What assembles the image</h2>
+    <p>A small Rust host program does it all, safely and repeatably — and <b>never</b> distributes Elgato's firmware (you supply your own):</p>
+    <ol class="steps">
+      <li><b>Detect the target.</b> Checks magic, board 53, version 1.0.3-222 and the payload <code>SHA-256</code>. If it isn't the exact build, it refuses (addresses are per-build).</li>
+      <li><b>Extend the image.</b> Pads up to <code>0x30088000</code> and appends the Rust stub.</li>
+      <li><b>Redirect the <code>BL</code>.</b> Recomputes the 4 bytes of the call to point at the stub.</li>
+      <li><b>Fix the header.</b> Updates <code>payload_size</code>. (The checksum is a trivial sum; the Ed25519 signature becomes invalid — hence the bypass.)</li>
+    </ol>
+    <div class="note">Two strategies: <b>nop-disable</b> (replace the <code>bl</code> with <code>nop; nop</code>, no new code — simple, but reconnects even when healthy) and <b>detour</b> (the stub above, the correct fix). A <code>verify</code> step confirms only the <code>BL</code> and the header size changed.</div>
+  </div>
+</section>
+
+<!-- 10 the bypass -->
+<section class="reveal">
+  <div class="wrap">
+    <div class="step-no">10 · THE BYPASS</div>
+    <h2>Making the light accept it — over the network</h2>
+    <p>The patched image isn't validly signed (we don't have the private key). But the verifier is <b>code in RAM</b>, and the firmware exposes <code>/elgato/uart</code>, which injects AT commands — including <code>ATSE</code>, which <b>writes memory</b>. So we neutralize the verifier over HTTP, without touching the board:</p>
+    <div class="card" style="margin-top:4px">
+      <div class="muted mono" style="font-size:.82rem">FUN_3004a1b0 — the Ed25519 verifier (0 = valid)</div>
+      <div class="bytes" id="vbytes" style="margin-top:10px">
+        <div class="byte">f0</div><div class="byte">b5</div><div class="byte">1f</div><div class="byte">46</div>
+      </div>
+      <div class="controls"><button class="btn primary" id="pokebtn">POST /elgato/uart → ATSE poke ▸</button></div>
+      <div class="decode-out" id="pokeout"><span class="muted">Original entry: <code>push {...}</code>. We swap it for "always return 0".</span></div>
+    </div>
+    <div class="note warn">The physical <b>UART pins</b> are only for recovery if it bricks. The bypass itself is <b>HTTP</b>. And the poke is volatile: it's gone on the next boot — so the OTA flash must happen in the same session.</div>
+    <script>(function(){var b=document.getElementById('pokebtn'),box=document.getElementById('vbytes'),out=document.getElementById('pokeout');b.addEventListener('click',function(){var nv=['00','20','70','47'];[].forEach.call(box.children,function(el,i){el.classList.add('on');el.firstChild.textContent=nv[i];});out.innerHTML='<span class="pill">ATSE=3004A1B0[47702000]</span><span class="arrow"> ⟶ </span><span class="pill" style="border-color:var(--good);color:var(--good)">movs r0,#0; bx lr</span><div style="margin-top:10px;font-family:var(--body)" class="muted">The verifier now <b>returns 0 (valid)</b> for any image. The OTA accepts ours.</div>';b.disabled=true;});})();</script>
+  </div>
+</section>
+
+<!-- 11 validate -->
+<section class="reveal">
+  <div class="wrap">
+    <div class="step-no">11 · VALIDATE WITHOUT RISK</div>
+    <h2>Prove it works before flashing</h2>
+    <p>Before going anywhere near the light, we <b>emulate</b> the stub in Unicorn Engine: load our code, fake the firmware functions, and watch what it calls in both scenarios. Run the emulation:</p>
+    <div class="controls"><button class="btn primary" id="emubtn">▸ Run emulation</button></div>
+    <div class="kgrid" id="emugrid" style="opacity:.35">
+      <div class="kcard"><div class="cap">link DOWN</div><div class="big" id="emudown">—</div><div class="cap">expected: re-arm</div></div>
+      <div class="kcard"><div class="cap">link UP</div><div class="big" id="emuup">—</div><div class="cap">expected: disable</div></div>
+    </div>
+    <div class="note good" id="emunote" style="display:none">✓ Validated by emulation: re-arms when down, disables when connected. The Rust logic compiles to correct Thumb and behaves as it should — without ever touching the hardware.</div>
+    <script>(function(){var b=document.getElementById('emubtn'),g=document.getElementById('emugrid'),d=document.getElementById('emudown'),u=document.getElementById('emuup'),n=document.getElementById('emunote'),r=matchMedia('(prefers-reduced-motion:reduce)').matches;b.addEventListener('click',function(){g.style.opacity='1';var seq=[['CONNECTED?',''],['clock',''],['ARM_TIMER ✓','good']];var seq2=[['CONNECTED?',''],['DISABLE ✓','good']];var i=0;function step(){if(i<seq.length){d.textContent=seq[i][0];d.style.color=seq[i][1]?'var(--good)':'var(--ink)';}if(i<seq2.length){u.textContent=seq2[i][0];u.style.color=seq2[i][1]?'var(--good)':'var(--ink)';}i++;if(i<=Math.max(seq.length,seq2.length)){setTimeout(step,r?0:500);}else{d.textContent='ARM_TIMER';u.textContent='DISABLE';d.style.color='var(--good)';u.style.color='var(--good)';n.style.display='';}}step();b.disabled=true;});})();</script>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    Real case: Elgato Key Light (RTL8195A, firmware 1.0.3-222). Addresses and bytes recovered by reverse engineering with Ghidra. Educational page — not Elgato material.
+  </div>
+</footer>
+
+<script>
+(function(){
+  var b=document.getElementById('themeBtn');
+  var get=function(){return document.documentElement.getAttribute('data-theme');};
+  b.addEventListener('click',function(){
+    var cur=get();
+    var dark=cur?cur==='dark':matchMedia('(prefers-color-scheme:dark)').matches;
+    document.documentElement.setAttribute('data-theme', dark?'light':'dark');
+  });
+})();
+(function(){
+  var els=[].slice.call(document.querySelectorAll('.reveal'));
+  if(matchMedia('(prefers-reduced-motion:reduce)').matches){els.forEach(function(e){e.classList.add('in');});return;}
+  var io=new IntersectionObserver(function(ents){ents.forEach(function(e){if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target);}});},{threshold:.12});
+  els.forEach(function(e){io.observe(e);});
+  requestAnimationFrame(function(){els.slice(0,2).forEach(function(e){e.classList.add('in');});});
+})();
+(function(){
+  var tiles=[].slice.call(document.querySelectorAll('#bytes .byte'));
+  var out=document.getElementById('decodeOut');
+  var reduce=matchMedia('(prefers-reduced-motion:reduce)').matches;
+  document.getElementById('decodeBtn').addEventListener('click',function(){
+    var seq=[0,1,2,3];
+    (function light(i){ if(i>=seq.length){show();return;} tiles[seq[i]].classList.add('on'); setTimeout(function(){light(i+1);}, reduce?0:180); })(0);
+    function show(){
+      out.innerHTML='<span class="pill">hw1 = 0xF7FF</span><span class="pill">hw2 = 0xFF87</span><span class="arrow"> ⟶ </span><span class="pill" style="border-color:var(--bad);color:var(--bad)">BL 0x30000346</span><div style="margin-top:10px; font-family:var(--body)" class="muted">Branch to the function that does <code>memset(timer,0,0xC)</code> — clearing the "enabled" field. After 1 attempt, the timer dies.</div>';
+    }
+  });
+  document.getElementById('decodeReset').addEventListener('click',function(){
+    tiles.forEach(function(t){t.classList.remove('on');});
+    out.innerHTML='<span class="muted">Thumb-2: two 16-bit halves, not obvious to the eye.</span>';
+  });
+})();
+(function(){
+  var site=document.getElementById('siteLine'),cave=document.getElementById('caveBox'),cap=document.getElementById('stepCap');
+  var lines={a:document.querySelector('[data-k="a"]'),b:document.querySelector('[data-k="b"]'),c:site,d:document.querySelector('[data-k="d"]')};
+  var caveLines=[].slice.call(cave.querySelectorAll('[data-c]'));
+  var caps=[
+    '<b>Initial state.</b> The red instruction is the bug: it always turns the timer off. Click "Step ▸".',
+    '<b>Step 1 — the cave.</b> Your new code (still inert) is furnished into a spot in the binary.',
+    '<b>Step 2 — the hook.</b> <code>bl 0x30000346</code> is swapped for a jump to the cave. The 4 bytes become a <code>B</code>.',
+    '<b>Step 3 — redirected execution.</b> Flow enters your code: it decides to re-arm (still down) or disable (reconnected).',
+    '<b>Step 4 — return.</b> At the end it jumps back to <code>0x30000438</code>. The rest of the firmware never notices.'
+  ];
+  var s=0, MAX=4, timer=null, reduce=matchMedia('(prefers-reduced-motion:reduce)').matches;
+  function setSite(instr,comment,cls){ site.innerHTML='<span class="pc"></span><span class="a">0x30000434</span>  '+instr+'       <span class="a">'+comment+'</span>'; site.className='asm '+cls; }
+  function render(){
+    for(var k in lines){lines[k].classList.remove('flow');}
+    cave.classList.add('ghost'); caveLines.forEach(function(l){l.classList.remove('exec');});
+    setSite('bl 0x30000346','; DISABLES the timer  ← the bug','target');
+    if(s>=1){ cave.classList.remove('ghost'); }
+    if(s>=2){ setSite('b   cave_30088000','; hook: jump to your code','jump'); }
+    if(s>=3){ cave.classList.remove('ghost'); caveLines.forEach(function(l,i){ setTimeout(function(){l.classList.add('exec');}, reduce?0:i*120); }); lines.c.classList.add('flow'); }
+    if(s>=4){ lines.d.classList.add('flow'); }
+    cap.innerHTML=caps[s];
+    document.getElementById('dPrev').disabled = s===0;
+    document.getElementById('dNext').disabled = s===MAX;
+  }
+  document.getElementById('dNext').addEventListener('click',function(){ if(s<MAX){s++;render();} });
+  document.getElementById('dPrev').addEventListener('click',function(){ if(s>0){s--;render();} });
+  document.getElementById('dAuto').addEventListener('click',function(){
+    if(timer){clearInterval(timer);timer=null;return;}
+    s=0;render();
+    timer=setInterval(function(){ if(s>=MAX){clearInterval(timer);timer=null;return;} s++;render(); }, 1300);
+  });
+  render();
+})();
+(function(){
+  var cv=document.getElementById('ribbon'),ctx=cv.getContext('2d'),out=document.getElementById('scanOut');
+  var N=160, cells=[], seed=1337;
+  var rnd=function(){seed=(seed*1103515245+12345)&0x7fffffff; return seed/0x7fffffff;};
+  for(var i=0;i<N;i++){ cells.push(rnd()>0.94?'gap':'code'); }
+  function isDark(){return document.documentElement.getAttribute('data-theme')==='dark'||(!document.documentElement.getAttribute('data-theme')&&matchMedia('(prefers-color-scheme:dark)').matches);}
+  function col(){return getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();}
+  function draw(progress){
+    var W=cv.width,H=cv.height,w=W/N; ctx.clearRect(0,0,W,H);
+    for(var i=0;i<N;i++){ ctx.fillStyle = cells[i]==='code'?col():(isDark()?'#2b3744':'#e9edf1'); ctx.fillRect(i*w+0.5,8,w-1,H-16); }
+    if(progress>=0&&progress<=1){ ctx.fillStyle='rgba(180,83,9,0.9)'; ctx.fillRect(progress*W-1,0,2,H); }
+  }
+  draw(-1);
+  document.getElementById('scanBtn').addEventListener('click',function(){
+    if(matchMedia('(prefers-reduced-motion:reduce)').matches){ draw(1); setTimeout(function(){draw(-1);},300); return; }
+    var p=0,id=setInterval(function(){ p+=0.03; draw(p); if(p>=1){clearInterval(id);draw(-1);} },24);
+  });
+  new MutationObserver(function(){draw(-1);}).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+})();
+(function(){
+  var el=document.getElementById('extNew'),cap=document.getElementById('extCap');
+  document.getElementById('extBtn').addEventListener('click',function(){
+    el.style.flex='2.4';
+    cap.innerHTML='Code appended after <code>0xAA995</code>. Now the firmware must be <b>told</b> the image grew — otherwise it ignores it (or breaks). See below.';
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,4 +1,4 @@
-# Compila SEMPRE para o Cortex-M3 da Key Light, com nosso linker script.
+# Always build for the Key Light's Cortex-M3, with our linker script.
 [build]
 target = "thumbv7m-none-eabi"
 

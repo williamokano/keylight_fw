@@ -3,7 +3,7 @@ name = "kl-patcher"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Detecta a imagem alvo da Elgato Key Light, aplica a correção da reconexão (nop-disable ou detour), estende a imagem e corrige o cabeçalho."
+description = "Detects the target Elgato Key Light image, applies the reconnect fix (nop-disable or detour), extends the image and fixes the header."
 
 [[bin]]
 name = "kl-patcher"

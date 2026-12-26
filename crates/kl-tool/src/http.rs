@@ -1,5 +1,5 @@
-//! Cliente HTTP mínimo sobre TCP. A Key Light serve HTTP puro na porta 9123,
-//! então não precisamos de TLS nem de crates de rede.
+//! Minimal HTTP client over TCP. The Key Light serves plain HTTP on port 9123,
+//! so we need no TLS and no networking crates.
 
 use anyhow::{bail, Context, Result};
 use std::io::{Read, Write};
@@ -13,14 +13,13 @@ pub struct Resp {
 
 pub fn request(host: &str, method: &str, path: &str, body: Option<&[u8]>) -> Result<Resp> {
     let addr = format!("{host}:9123");
-    let mut stream = TcpStream::connect(&addr).with_context(|| format!("conectando em {addr}"))?;
+    let mut stream = TcpStream::connect(&addr).with_context(|| format!("connecting to {addr}"))?;
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;
 
     let body = body.unwrap_or(&[]);
-    let mut req = format!(
-        "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nAccept: */*\r\n"
-    );
+    let mut req =
+        format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nAccept: */*\r\n");
     if !body.is_empty() {
         req.push_str(&format!(
             "Content-Type: application/json\r\nContent-Length: {}\r\n",
@@ -35,8 +34,8 @@ pub fn request(host: &str, method: &str, path: &str, body: Option<&[u8]>) -> Res
     }
     stream.flush()?;
 
-    // O servidor pode manter keep-alive e não fechar; lemos até EOF ou timeout,
-    // tratando WouldBlock/TimedOut como "acabaram os dados".
+    // The server may keep the connection alive and not close; read until EOF or timeout,
+    // treating WouldBlock/TimedOut as "no more data".
     let mut raw = Vec::new();
     let mut buf = [0u8; 4096];
     loop {
@@ -44,7 +43,6 @@ pub fn request(host: &str, method: &str, path: &str, body: Option<&[u8]>) -> Res
             Ok(0) => break,
             Ok(n) => {
                 raw.extend_from_slice(&buf[..n]);
-                // se já temos cabeçalho + corpo completo (Content-Length), paramos
                 if body_complete(&raw) {
                     break;
                 }
@@ -55,17 +53,17 @@ pub fn request(host: &str, method: &str, path: &str, body: Option<&[u8]>) -> Res
             {
                 break
             }
-            Err(e) => return Err(e).context("lendo resposta"),
+            Err(e) => return Err(e).context("reading response"),
         }
     }
     if raw.is_empty() {
-        bail!("resposta vazia de {addr}");
+        bail!("empty response from {addr}");
     }
 
     let split = raw
         .windows(4)
         .position(|w| w == b"\r\n\r\n")
-        .context("resposta HTTP sem cabeçalho terminado")?;
+        .context("HTTP response without a terminated header")?;
     let head = &raw[..split];
     let body = raw[split + 4..].to_vec();
 
@@ -77,7 +75,7 @@ pub fn request(host: &str, method: &str, path: &str, body: Option<&[u8]>) -> Res
         .and_then(|s| s.parse().ok())
         .unwrap_or(0);
     if status == 0 {
-        bail!("não entendi a linha de status: {status_line:?}");
+        bail!("could not parse status line: {status_line:?}");
     }
     Ok(Resp { status, body })
 }
@@ -86,7 +84,7 @@ pub fn get(host: &str, path: &str) -> Result<Resp> {
     request(host, "GET", path, None)
 }
 
-/// true se `raw` já contém o cabeçalho e um corpo do tamanho do Content-Length.
+/// true if `raw` already contains the header plus a body of Content-Length size.
 fn body_complete(raw: &[u8]) -> bool {
     let Some(split) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
         return false;
