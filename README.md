@@ -113,7 +113,8 @@ light to accept it you must **neutralize the verifier** — over HTTP, via `POST
 [`docs/FLASHING.md`](docs/FLASHING.md). How we found all of this is in
 [`docs/REVERSING.md`](docs/REVERSING.md); the component breakdown is in
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). An illustrated lesson lives in
-[`docs/lesson/index.html`](docs/lesson/index.html).
+[`docs/lesson/index.html`](docs/lesson/index.html). UART capture and SWD dumping (Pi Pico)
+are in [`docs/HARDWARE.md`](docs/HARDWARE.md).
 
 ## Status
 
