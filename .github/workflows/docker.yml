@@ -11,6 +11,7 @@ on:
     paths:
       - "Dockerfile"
       - ".dockerignore"
+      - "docker-entrypoint.sh"
       - "Cargo.toml"
       - "Cargo.lock"
       - "crates/**"
