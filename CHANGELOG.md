@@ -12,6 +12,10 @@ describe the feature and why it matters — not the merge commits.
 ## [Unreleased]
 
 ### Added
+- `kl-tool` light control (no HomeKit pairing): `status`, `on`, `off`,
+  `brightness <0–100>`, `temperature <143–344 mired>`, `identify`. Setters send a
+  partial `PUT /elgato/lights` the firmware merges, and print the new state
+  (temperature also shown in approximate Kelvin).
 - Docker `HEALTHCHECK`: the container is reported unhealthy when a mounted log
   dir (`LOG_PATH`, default `/logs`) is not writable by the user the tool runs as
   — so a misconfigured volume surfaces instead of silently losing logs. It does
@@ -28,6 +32,8 @@ describe the feature and why it matters — not the merge commits.
   honoured too (it skips the chown, so that dir must already be writable). Because
   the command runs after the privilege drop, pass the whole command including the
   `kl-tool` binary (e.g. `kl-tool watch --minutes 0`).
+- CI: bumped the GitHub Actions off the deprecated Node 20 runtime
+  (`actions/checkout@v5`, `actions/cache@v6`, `docker/*` v4/v6/v7).
 
 ## [0.1.0] - 2026-12-27
 

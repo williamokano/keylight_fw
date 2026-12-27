@@ -94,9 +94,39 @@ format on the RTL8195A.
 - Signature verification is now checkable offline: `kl-patcher signature <bin>` (Ed25519 over
   `SHA-512(header[0:64] ‖ payload)`, Elgato's public slot-2 key).
 
+## 8. SDK auto-reconnect path (software pass; partly ROM-gated)
+
+Using the recovered names, the SDK side of reconnect was examined to narrow "app one-shot vs
+driver wedge":
+
+- `wifi_autoreconnect` (`0x300132da`) is a small **registration shim**: it stores its five
+  arguments into a struct and calls into the SDK; it is not the retry loop.
+- The `RECONNECTION FAILURE` string (`0x30040890`) is referenced once, at `0x300402ae`, inside
+  the SDK's **disconnect-reason logging** (a run of near-identical blocks that each load a
+  reason string and call the same log routine `0x30040354`) — it reports *why* the link went
+  down, it is not itself the finite-count give-up.
+- The `auto reconnect ... Count = %d` string (`0x300136aa`) has no PC-relative/pool reference
+  in either loaded region, which is consistent with the counting loop living in the **Realtek
+  boot ROM** (`0x1010xxxx`) that is not part of the firmware image.
+
+So the software pass confirms the app-layer one-shot is real and names the SDK entry points,
+but the SDK's "give up after N tries" logic appears to be in ROM — which we cannot read
+without an SWD/chip-off dump. This reinforces that distinguishing the field trigger needs the
+UART capture / ROM dump, not more static work on the app image.
+
+## 9. HTTP read channel — probed, none found (matches the Mini)
+
+An `ATSE` write + a response field that dereferences a *writable* pointer would give an
+arbitrary read over HTTP. Checked the `/elgato/accessory-info` builder: the response is
+assembled **field by field** (the key strings `productName`, `displayName`, `serialNumber`
+are separate flash/rodata constants, not one `sprintf` template), so there is no single format
+pointer to redirect, and the value strings are not exposed as live writable globals. Same
+conclusion as the Mini's Path 2: no easy read channel. A real one would need deeper dataflow
+RE for uncertain payoff.
+
 ## RE to-do
 
 - How the SDRAM region (`0x30000000`) is loaded at boot (to confirm that bytes appended to
   the image are actually mapped at `0x30088000` at runtime).
-- Whether an HTTP read channel can be built via `ATSE` + a writable pointer that a response
-  field dereferences (the Mini's Path 2 found none from `displayName`/`productName`).
+- Read the Realtek boot ROM (SWD/chip-off) to see the SDK's finite reconnect-count loop — the
+  one piece the static image can't show.

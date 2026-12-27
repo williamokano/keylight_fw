@@ -3,9 +3,11 @@
 The Elgato Key Light (MK.1) drops off the network and **does not reconnect on its own** —
 it only comes back after a power cycle. Reverse engineering found a real **one-shot reconnect
 weakness** in the app layer (after a single attempt the firmware disables its own timer). Note:
-forced disconnects on hardware all self-recover (the SDK auto-reconnect is robust), so the
-field trigger is likely a driver/ROM-level condition — see `docs/CASE-STUDY.md`. The practical
-fix is a dedicated WPA2-AES 2.4 GHz SSID; the firmware patch addresses the one-shot weakness.
+forced disconnects on hardware all self-recover, yet the bug still recurs on an **ordinary
+WPA2-AES 2.4 GHz network** (no PMF/band-steering) — so there is **no network-side setting that
+avoids it**, and the field trigger is some intermittent event the forced tests don't reproduce.
+Root cause is still open; the firmware patch addresses the one-shot weakness but is not proven
+to be the field fix — see `docs/CASE-STUDY.md`.
 This repository contains:
 
 - `firmware-fix/` — the **fix**, written in Rust (`no_std`, Thumb-2), which re-arms the
@@ -99,6 +101,12 @@ python3 scripts/recover_symbols.py --firmware Firmware_Key_Light.bin --json scri
 ./emulator/run_case_study.sh firmware/Firmware_Key_Light.bin
 
 # talk to the light
+# control the light (no pairing): status / on / off / brightness / temperature / identify
+cargo run -p kl-tool -- status     --host 192.168.178.51
+cargo run -p kl-tool -- on          --host 192.168.178.51
+cargo run -p kl-tool -- brightness  --host 192.168.178.51 42    # 0–100
+cargo run -p kl-tool -- temperature --host 192.168.178.51 250   # 143–344 mired
+
 cargo run -p kl-tool -- probe  --host 192.168.178.51     # is it compatible?
 cargo run -p kl-tool -- backup --host 192.168.178.51     # save info/settings (not a FW dump)
 cargo run -p kl-tool -- selftest --host 192.168.178.51   # every endpoint still works? (regression)

@@ -9,6 +9,7 @@
 //! disconnect: force a Wi-Fi disconnect (ATWD) and watch recovery (hardware validator).
 //! watch   : log reachability up/down transitions (for the AP-toggle hardware test).
 //! provision: switch Wi-Fi network the way the setup page does (AES-128-CBC + /elgato/wifi-info).
+//! status / on / off / brightness / temperature / identify: control the light (no pairing).
 //!
 //! WARNING: bypass and flash are untested on RTL8195A hardware. Dry-run is the default.
 //! Have the UART recovery wiring ready before using --yes.
@@ -139,6 +140,40 @@ enum Cmd {
         #[arg(long)]
         yes: bool,
     },
+    /// Show the current light state (on/off, brightness, color temperature).
+    Status {
+        #[arg(long, default_value = "192.168.178.51")]
+        host: String,
+    },
+    /// Turn the light on.
+    On {
+        #[arg(long, default_value = "192.168.178.51")]
+        host: String,
+    },
+    /// Turn the light off.
+    Off {
+        #[arg(long, default_value = "192.168.178.51")]
+        host: String,
+    },
+    /// Set brightness (0–100).
+    Brightness {
+        #[arg(long, default_value = "192.168.178.51")]
+        host: String,
+        /// Brightness percent, 0–100.
+        value: u8,
+    },
+    /// Set color temperature in mired (143 ≈ 7000 K cold … 344 ≈ 2900 K warm).
+    Temperature {
+        #[arg(long, default_value = "192.168.178.51")]
+        host: String,
+        /// Mired value, 143–344.
+        value: u16,
+    },
+    /// Blink the light to identify it (POST /elgato/identify).
+    Identify {
+        #[arg(long, default_value = "192.168.178.51")]
+        host: String,
+    },
 }
 
 fn parse_hex_u32(s: &str) -> Result<u32> {
@@ -210,6 +245,73 @@ fn main() -> Result<()> {
             security,
             yes,
         } => cmd_provision(&host, &ssid, &pass, security, yes),
+        Cmd::Status { host } => cmd_light_status(&host),
+        Cmd::On { host } => cmd_light_set(&host, "\"on\":1"),
+        Cmd::Off { host } => cmd_light_set(&host, "\"on\":0"),
+        Cmd::Brightness { host, value } => {
+            if value > 100 {
+                bail!("brightness must be 0–100 (got {value})");
+            }
+            cmd_light_set(&host, &format!("\"brightness\":{value}"))
+        }
+        Cmd::Temperature { host, value } => {
+            if !(143..=344).contains(&value) {
+                bail!("temperature must be 143–344 mired (got {value})");
+            }
+            cmd_light_set(&host, &format!("\"temperature\":{value}"))
+        }
+        Cmd::Identify { host } => cmd_identify(&host),
+    }
+}
+
+/// Pretty-print a `/elgato/lights` JSON body (the first light).
+fn print_light_state(body: &[u8]) {
+    let v: serde_json::Value = serde_json::from_slice(body).unwrap_or(serde_json::Value::Null);
+    let l = &v["lights"][0];
+    let on = l["on"].as_i64();
+    let bri = l["brightness"].as_i64();
+    let temp = l["temperature"].as_i64();
+    let on_s = match on {
+        Some(1) => "on",
+        Some(0) => "off",
+        _ => "?",
+    };
+    let temp_s = match temp {
+        Some(m) if m > 0 => format!("{m} mired (~{} K)", 1_000_000 / m),
+        _ => "?".to_string(),
+    };
+    let bri_s = bri.map(|b| format!("{b}%")).unwrap_or_else(|| "?".into());
+    println!("light   {on_s}   brightness {bri_s}   temperature {temp_s}");
+}
+
+fn cmd_light_status(host: &str) -> Result<()> {
+    let r = http::get(host, "/elgato/lights")?;
+    if r.status != 200 {
+        bail!("GET /elgato/lights -> HTTP {}", r.status);
+    }
+    print_light_state(&r.body);
+    Ok(())
+}
+
+/// PUT a single light field (a partial body the firmware merges) and show the result.
+fn cmd_light_set(host: &str, field: &str) -> Result<()> {
+    let body = format!("{{\"numberOfLights\":1,\"lights\":[{{{field}}}]}}");
+    let r = http::request(host, "PUT", "/elgato/lights", Some(body.as_bytes()))?;
+    if r.status != 200 {
+        bail!("PUT /elgato/lights -> HTTP {}", r.status);
+    }
+    print_light_state(&r.body);
+    Ok(())
+}
+
+fn cmd_identify(host: &str) -> Result<()> {
+    let r = http::request(host, "POST", "/elgato/identify", Some(b""))?;
+    match r.status {
+        200 => {
+            println!("identify sent (the light should blink).");
+            Ok(())
+        }
+        s => bail!("POST /elgato/identify -> HTTP {s}"),
     }
 }
 
