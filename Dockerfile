@@ -2,12 +2,19 @@
 # Produces a fully static musl binary on a minimal Alpine runtime so it runs
 # anywhere (amd64 / arm64) with a tiny footprint — ideal as an always-on
 # `watch` container on a NAS or home server.
+#
+# The builder runs on the TARGET platform (arm64 under QEMU on an amd64 CI
+# runner), so each binary is built with its own native toolchain. We deliberately
+# do NOT pin `--platform=$BUILDPLATFORM`: cross-compiling from amd64 would install
+# the aarch64 Rust std but keep the host x86 linker, which rejects the aarch64-only
+# flag `--fix-cortex-a53-843419`. A native per-arch build avoids that entirely.
 
-FROM --platform=$BUILDPLATFORM rust:1-alpine AS builder
+FROM rust:1-alpine AS builder
 RUN apk add --no-cache musl-dev
 WORKDIR /src
 
-# TARGETARCH is provided by buildx (amd64 / arm64); map it to a Rust musl target.
+# TARGETARCH is provided by buildx (amd64 / arm64); map it to a Rust musl target
+# (the native target for this builder, so this is not a cross-compile).
 ARG TARGETARCH
 RUN case "$TARGETARCH" in \
       amd64) echo x86_64-unknown-linux-musl  > /rust-target ;; \
