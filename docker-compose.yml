@@ -28,9 +28,10 @@ services:
         max-file: "3"
 
     # `docker compose logs` already shows the reachability log (rotated above),
-    # so you usually need no file. If you DO want one on the NAS, mount a dir you
-    # own and tee into it — it will be written as PUID:PGID:
+    # so you usually need no file. If you DO want one on the NAS, mount a dir at
+    # /logs and tee into it. The container chowns /logs to PUID:PGID on startup,
+    # so you do NOT need to pre-create or chown it on the host:
     #
     # volumes:
     #   - /volume1/docker/kl-watch:/logs
-    # command: ["sh", "-c", "kl-tool watch --host 192.168.178.51 --minutes 0 | tee -a /logs/watch.log"]
+    # command: ["sh", "-c", "kl-tool watch --host 192.168.178.51 --minutes 0 2>&1 | tee -a /logs/watch.log"]

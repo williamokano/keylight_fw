@@ -127,11 +127,12 @@ Or use [`docker-compose.yml`](docker-compose.yml) (`docker compose up -d`). `--m
 means watch forever. Any subcommand works (`kl-tool probe`, `kl-tool selftest`, …). Keep a
 DHCP reservation so the light's IP stays put.
 
-**NAS permissions.** The container drops from root to `PUID:PGID` (default `1000:1000`), the
-LinuxServer.io way — set them to your NAS user (`id`) so anything written to a mounted volume
-(a `backup`/`dump` output, or a `tee`'d log file) is owned by you. `docker run --user
-1001:100` works too. Because the command is run after the privilege drop, pass the whole
-command including `kl-tool`.
+**NAS permissions.** The container chowns its mounted data dirs (`/logs`, `/data`) to
+`PUID:PGID` and then drops to that user (default `1000:1000`), the LinuxServer.io way — set
+them to your NAS user (`id`) so a mounted `tee`'d log or a `backup`/`dump` output is owned by
+you. It works even when Portainer/Docker auto-creates the bind mount as `root`, so no manual
+`chown` is needed. `docker run --user 1001:100` works too (it skips the chown). Because the
+command runs after the privilege drop, pass the whole command including `kl-tool`.
 
 ## Flashing the light
 
