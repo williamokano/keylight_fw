@@ -1,0 +1,326 @@
+{
+  "resolved": {
+    "0x1001c654": "add_mem_usage",
+    "0x1001ea88": "add_offer_options",
+    "0x1001ebe8": "dhcps_send_offer",
+    "0x1001f406": "rltk_wlan_send",
+    "0x1001f4a6": "rltk_wlan_recv",
+    "0x30000000": "dxTask_ExecuteFunctionInBackground",
+    "0x30000114": "HomeKitJobManager_ToggleRelay_Process",
+    "0x300002ec": "HomeKitJobManager_ReconnectWiFi_Process",
+    "0x300003ae": "HomeKitJobManager_Loop",
+    "0x30001138": "wifiadapter_disconnect_handler",
+    "0x30001208": "wifiadapter_connected_handler",
+    "0x30001254": "Application_SetHostName",
+    "0x30001434": "Application_Set_WiFi_Info",
+    "0x30001888": "Application_ClearWACInfo",
+    "0x30001b72": "Application_SystemService_Get_PowerOnBehavior",
+    "0x30001d10": "Application_SystemService_Get_PowerOnBrightness",
+    "0x30001e76": "Application_SystemService_Get_PowerOnTemperature",
+    "0x30001fdc": "Application_SystemService_Get_SwitchOnDurationMS",
+    "0x3000213c": "Application_SystemService_Get_SwitchOffDurationMS",
+    "0x300022b6": "Application_SystemService_Get_ColorChangeDurationMS",
+    "0x30002474": "Application_HomeKit_GetWallTime",
+    "0x300024c0": "Application_HomeKit_SetWallTime",
+    "0x30002eb4": "IntWACSetupFailPostProcess",
+    "0x30003fe0": "HAP_Respond_Error",
+    "0x30004118": "Handle_Identify",
+    "0x30004264": "Handle_WaitFor_PairSetup_M1",
+    "0x300051f6": "Handle_WaitFor_PairSetup_M3",
+    "0x30005e0c": "Handle_WaitFor_PairSetup_M5",
+    "0x30006a6e": "Handle_WaitFor_PairVerify_M1",
+    "0x30006ca0": "Handle_Process_PairVerify_M2",
+    "0x30007210": "Handle_WaitFor_PairVerify_M3",
+    "0x3000743c": "Handle_Process_PairVerify_M4",
+    "0x30007b48": "Handle_WaitFor_Pairings_M1",
+    "0x30007f10": "Handle_Process_Pairings_A2",
+    "0x30008618": "Handle_Process_Pairings_R2",
+    "0x30008ba4": "Handle_Process_Pairings_L2",
+    "0x3000a94e": "HAPKeypairingRestore",
+    "0x3000ab48": "HAPSaveController",
+    "0x3000ac24": "HAPInitialize",
+    "0x3000aed8": "HAPStart",
+    "0x3000b220": "HAPGenSRPParams",
+    "0x3000b480": "HAPVerifySRPParams",
+    "0x3000b6e0": "HAPSetProductData",
+    "0x3000b91c": "FirmwareUpdateTimer_IsTimeUp",
+    "0x3000c292": "IntSaveUnhandleHTTPRequest",
+    "0x3000c380": "IntRestoreUnhandleHTTPRequest",
+    "0x3000c500": "SimpleHTTPD_Socket_Accept",
+    "0x3000d652": "SimpleHTTPD_Start",
+    "0x3000d6b0": "SimpleHTTPD_Stop",
+    "0x3000e364": "dxHAP_CreateValue",
+    "0x3000f078": "dxHAP_WriteCharacteristic",
+    "0x3000f6fc": "dxHAP_WriteKeyPair",
+    "0x3000f82c": "dxHAP_WritePairings",
+    "0x3000fd30": "dxWAC_Init",
+    "0x30010032": "dxWAC_WriteConfig_",
+    "0x300102b0": "dxHomeKitUtl_ResetHomeKitInfo",
+    "0x3001161a": "dxAppData_Init",
+    "0x300132da": "wifi_autoreconnect",
+    "0x30014b22": "Elgato",
+    "0x30014ca2": "dxHomeKitAccessoryInformation_SetConfigNumber",
+    "0x30014cca": "dxHomeKitAccessoryInformation_IncreaseConfigNumber",
+    "0x30014d6c": "dxHomeKitAccessoryInformation_SetWiFiPowerSavingMode",
+    "0x300153a0": "AppInfoBuff",
+    "0x3001557e": "AppInfoBuff",
+    "0x3001568e": "dxPrivateData_DirectReadResetFlag",
+    "0x30016830": "caprino_timers",
+    "0x300168be": "TimerRead",
+    "0x300169fe": "Application_Main",
+    "0x30018632": "WACForceStop",
+    "0x3001871a": "WACSaveConfig",
+    "0x300188ae": "WACMonitorThread",
+    "0x30018a0c": "WAC2ForceStop",
+    "0x30018dec": "KeypadTimer",
+    "0x3001a8e0": "HTTPHeaderParse",
+    "0x3001c180": "HAPSocketReadSecuredHTTP",
+    "0x3001c822": "HAPServer",
+    "0x3001da50": "IdentifyRoutineExt",
+    "0x3001f314": "WACServerStart",
+    "0x300204ba": "WACPreConfigListener",
+    "0x3002355c": "Handle_GetAccessories",
+    "0x30023ea2": "Handle_PutPrepare",
+    "0x30026f00": "ElgatoHTTPD",
+    "0x30027996": "IntFirmwareSignatureVerify",
+    "0x3002830c": "Get_HTTPPutFirmwareUpdateDataResponse",
+    "0x30028508": "Get_HTTPPostFirmwareUpdateExecuteResponse",
+    "0x3003dfb4": "AppleDeviceIE",
+    "0x3003ebae": "gpio_set",
+    "0x3003f7e4": "with_len",
+    "0x3003fe1e": "wext_get_lps_dtim",
+    "0x3003fe7e": "set_tos_value",
+    "0x300404f6": "forwarding_set",
+    "0x30042408": "dxOTA_Init",
+    "0x300424ea": "dxOTA_WriteWithVerify",
+    "0x30043308": "WACPlatformSaveConfig",
+    "0x300433f4": "WACPlatformSWAPAddress",
+    "0x300446e4": "HTTPServerStop",
+    "0x30044742": "HTTPServerShutdownSocket",
+    "0x300449a8": "HTTPServer",
+    "0x3004b6b6": "pinmap_merge",
+    "0x3004b6fc": "pinmap_peripheral",
+    "0x3004f344": "wifi_simple_config",
+    "0x30052478": "write_ota_addr_to_system_data",
+    "0x30052522": "update_ota_connect_server",
+    "0x30052570": "update_ota_prepare_addr",
+    "0x3005265c": "update_ota_erase_upg_region",
+    "0x300526d0": "update_ota_checksum",
+    "0x30052758": "update_ota_local_task",
+    "0x300529cc": "cmd_update",
+    "0x30052ef0": "ping_test",
+    "0x30053526": "tcp_client_func",
+    "0x30053864": "tcp_server_func",
+    "0x30053b84": "udp_client_func",
+    "0x30053f32": "udp_server_func",
+    "0x300548a8": "udp_client_handler",
+    "0x30057024": "init_thread",
+    "0x3005707e": "wlan_network",
+    "0x30058e46": "mld6_joingroup",
+    "0x3005f3a2": "alloc_etherdev",
+    "0x3005f48e": "deinit_timer_wrapper",
+    "0x3005f514": "timer_wrapper",
+    "0x3005f5b0": "init_timer",
+    "0x3005f85a": "rltk_wlan_init",
+    "0x3005f938": "rltk_wlan_deinit",
+    "0x3005fa4a": "rltk_wlan_start",
+    "0x3005fab4": "rltk_wlan_send_skb",
+    "0x3005fb14": "rltk_netif_rx",
+    "0x3005fc04": "rltk_wlan_control",
+    "0x3005fcb4": "rltk_wlan_statistic",
+    "0x3005fd5a": "rltk_wlan_handshake_done",
+    "0x300601f2": "alloc_skb",
+    "0x300611dc": "wpa_set_encryption",
+    "0x300617b2": "rtw_wx_set_wap",
+    "0x300618e6": "rtw_wx_set_scan",
+    "0x300619e4": "rtw_wx_set_essid",
+    "0x3006ef9a": "rtw_pm_set_ips",
+    "0x300729ac": "defrag_queue_timer",
+    "0x3007e028": "rtw_free_recvframe",
+    "0x3007f3f4": "recv_indicatepkt_reorder",
+    "0x3008043a": "rtl8195a_set_FwMacIdConfig_cmd",
+    "0x300856d8": "plcphdr_rpt_poll",
+    "0x30086800": "simple_config_client",
+    "0x30086924": "simple_config_client"
+  },
+  "ambiguous": {
+    "0x10023096": [
+      "interactive_mode",
+      "start_interactive_mode"
+    ],
+    "0x30001340": [
+      "WiFiScan",
+      "dxWiFi_ConnectWithSSID"
+    ],
+    "0x3000161c": [
+      "Application_HAP_Setup",
+      "Elgato"
+    ],
+    "0x3000c8fc": [
+      "IntCloseAnySocketWithExclusive2",
+      "IntSetSocketExclusive"
+    ],
+    "0x3001b468": [
+      "HAPEncryptSession",
+      "HAPServer"
+    ],
+    "0x3001b6f0": [
+      "HAPDecryptSession",
+      "HAPServer"
+    ],
+    "0x3001ba0c": [
+      "HAPSWAuthEncryptSession",
+      "HAPServer"
+    ],
+    "0x3001bbf8": [
+      "HAPSWAuthDecryptSession",
+      "HAPServer"
+    ],
+    "0x3001be58": [
+      "HAPServer",
+      "HAPServerSend"
+    ],
+    "0x3001c438": [
+      "HAPServer",
+      "HAPSessionClose"
+    ],
+    "0x3001c56c": [
+      "HAPServer",
+      "HAPSessionForceCloseConnection"
+    ],
+    "0x3001c618": [
+      "HAPServer",
+      "HAPSessionCheckTimedWrite"
+    ],
+    "0x3001c8f4": [
+      "HAPServer",
+      "HAPSessionHandler"
+    ],
+    "0x3001cade": [
+      "HAPServer",
+      "HAPServerListenerThread"
+    ],
+    "0x3001d1ee": [
+      "HAPServer",
+      "HAPServerCreate"
+    ],
+    "0x3001d518": [
+      "HAPServer",
+      "HAPServerStart"
+    ],
+    "0x3001d5ba": [
+      "HAPServer",
+      "HAPServerForceCloseConnections"
+    ],
+    "0x300236d8": [
+      "HAPAccessory",
+      "Handle_GetCharacteristics"
+    ],
+    "0x30023a34": [
+      "HAPAccessory",
+      "Handle_PutCharacteristics"
+    ],
+    "0x3002415c": [
+      "HAPAccessory",
+      "HAPCharacteristicEvent"
+    ],
+    "0x30024364": [
+      "HAPCharacteristicPendingEvent",
+      "Handle_PutCharacteristics"
+    ],
+    "0x30024566": [
+      "HAPAccessory",
+      "HAPAccessoryHandler"
+    ],
+    "0x3002466c": [
+      "HAPAccessory",
+      "HAPAccessoryInitialize"
+    ],
+    "0x3004014c": [
+      "config_get",
+      "config_set",
+      "efuse_get",
+      "efuse_set",
+      "mp_psd"
+    ],
+    "0x30042618": [
+      "dxOTA",
+      "dxOTA_SetBootAddress"
+    ],
+    "0x30044610": [
+      "HTTPServer",
+      "HTTPServerStart"
+    ],
+    "0x300447a0": [
+      "HTTPServer",
+      "HTTPServerSend"
+    ],
+    "0x3004eefe": [
+      "log_service",
+      "start_log_service"
+    ],
+    "0x30051bee": [
+      "simple_config_channel_control",
+      "simple_config_test"
+    ],
+    "0x30052948": [
+      "OTA_server",
+      "update_ota_local"
+    ],
+    "0x3005c892": [
+      "posix_thread",
+      "pthread_create"
+    ],
+    "0x3005f644": [
+      "Timer",
+      "mod_timer"
+    ],
+    "0x30063534": [
+      "config_get",
+      "config_set",
+      "efuse_get",
+      "efuse_set",
+      "mp_psd"
+    ],
+    "0x300639b8": [
+      "rtw_wx_send_mgnt",
+      "rtw_wx_set_mode"
+    ],
+    "0x300654ac": [
+      "cmd_thread",
+      "recv_thread",
+      "rtw_TDMA_change_state_thread",
+      "rtw_check_in_req_state_thread",
+      "rtw_interrupt_thread",
+      "rtw_little_wifi_mcu_thread",
+      "rtw_recv_tasklet",
+      "rtw_xmit_tasklet",
+      "xmit_thread"
+    ],
+    "0x300663d6": [
+      "cmd_thread",
+      "rtw_interrupt_thread",
+      "rtw_recv_tasklet",
+      "rtw_xmit_tasklet"
+    ],
+    "0x3006cd1a": [
+      "link_timer",
+      "reconnect_timer",
+      "survey_timer"
+    ],
+    "0x3006cff4": [
+      "assoc_timer",
+      "dynamic_chk_timer",
+      "scan_to_timer"
+    ],
+    "0x300764b2": [
+      "rtw_TDMA_change_state_thread",
+      "rtw_check_in_req_state_thread",
+      "rtw_little_wifi_mcu_thread"
+    ],
+    "0x30085900": [
+      "plcphdr_rpt_poll",
+      "promisc_init"
+    ]
+  }
+}

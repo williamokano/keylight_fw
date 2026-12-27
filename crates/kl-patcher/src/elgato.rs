@@ -1,7 +1,8 @@
 //! Elgato firmware container format and the specific target of this fix.
 
 use anyhow::{bail, Context, Result};
-use sha2::{Digest, Sha256};
+use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+use sha2::{Digest, Sha256, Sha512};
 
 pub const HEADER_SIZE: usize = 128;
 pub const MAGIC: u16 = 0x00CE;
@@ -15,6 +16,17 @@ const OFF_VER_PATCH: usize = 50;
 const OFF_BUILD: usize = 52;
 const OFF_PAYLOAD_SIZE: usize = 54;
 const OFF_PAYLOAD_OFFSET: usize = 58;
+const OFF_SIG_ID: usize = 62;
+const OFF_SIGNATURE: usize = 64; // 64 bytes of Ed25519 signature
+
+/// Elgato's slot-2 production Ed25519 public key. This is a *public* verification
+/// key (it cannot sign); it is embedded in every shipped image and verifies all
+/// eight firmware files in Control Center, our 1.0.3-222 build included.
+/// Value from schlarpc/elgato-key-light-mini-firmware-re (tools/elgato_fw.py, MIT).
+pub const SLOT2_PUBKEY: [u8; 32] = [
+    0xcc, 0xe1, 0x30, 0xfd, 0xef, 0xb4, 0xf2, 0xb3, 0x35, 0xba, 0xed, 0x0c, 0x8a, 0x54, 0x32, 0x32,
+    0x88, 0xc3, 0x7a, 0xb5, 0x1f, 0x16, 0x22, 0xc8, 0xb3, 0x3c, 0xb7, 0x8e, 0x7c, 0x6b, 0x21, 0xe8,
+];
 
 /// This tool's target: Elgato Key Light (MK.1), board 53, firmware 1.0.3-222.
 pub struct Target;
@@ -51,8 +63,8 @@ pub struct Header {
     pub board: u8,
     pub version: (u16, u16, u16, u16),
     pub payload_size: u32,
-    #[allow(dead_code)] // read from the header; handy for diagnostics
     pub payload_offset: u16,
+    pub signature_id: u16,
 }
 
 impl Header {
@@ -73,6 +85,7 @@ impl Header {
             ),
             payload_size: u32a(OFF_PAYLOAD_SIZE),
             payload_offset: u16a(OFF_PAYLOAD_OFFSET),
+            signature_id: u16a(OFF_SIG_ID),
         })
     }
 
@@ -86,6 +99,54 @@ pub fn sha256_hex(data: &[u8]) -> String {
     let mut h = Sha256::new();
     h.update(data);
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The exact byte range the Ed25519 signature covers: header bytes 0..64 (the
+/// fields before the signature) followed by the payload.
+fn signed_bytes(bin: &[u8], h: &Header) -> Result<Vec<u8>> {
+    let start = h.payload_offset as usize;
+    let end = start + h.payload_size as usize;
+    let payload = bin
+        .get(start..end)
+        .with_context(|| format!("payload range {start}..{end} is outside the file"))?;
+    let mut msg = Vec::with_capacity(64 + payload.len());
+    msg.extend_from_slice(&bin[0..64]);
+    msg.extend_from_slice(payload);
+    Ok(msg)
+}
+
+/// Outcome of checking the firmware's Ed25519 signature.
+pub struct SigCheck {
+    pub signature_id: u16,
+    /// None when we hold no public key for this slot; Some(valid) otherwise.
+    pub valid: Option<bool>,
+}
+
+/// Verify the Ed25519 signature: Ed25519_Verify(slot key, SHA-512(header[0:64] ‖
+/// payload), signature). Only the slot-2 production key is known.
+pub fn verify_signature(bin: &[u8]) -> Result<SigCheck> {
+    let h = Header::parse(bin)?;
+    if bin.len() < HEADER_SIZE {
+        bail!("file smaller than the header");
+    }
+    if h.signature_id != 2 {
+        return Ok(SigCheck {
+            signature_id: h.signature_id,
+            valid: None,
+        });
+    }
+    let mut sig = [0u8; 64];
+    sig.copy_from_slice(&bin[OFF_SIGNATURE..OFF_SIGNATURE + 64]);
+    let digest = Sha512::digest(signed_bytes(bin, &h)?);
+
+    let vk = VerifyingKey::from_bytes(&SLOT2_PUBKEY).context("bad embedded public key")?;
+    let valid = vk
+        .verify(digest.as_slice(), &Signature::from_bytes(&sig))
+        .is_ok();
+    Ok(SigCheck {
+        signature_id: h.signature_id,
+        valid: Some(valid),
+    })
 }
 
 /// Result of inspecting / validating compatibility.
@@ -120,4 +181,42 @@ pub fn inspect(bin: &[u8]) -> Result<Compat> {
         is_board53,
         is_exact_target,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A minimal, well-formed container: 128-byte header + `payload_len` payload.
+    fn fake_image(signature_id: u16, payload_len: usize) -> Vec<u8> {
+        let mut bin = vec![0u8; HEADER_SIZE + payload_len];
+        bin[OFF_MAGIC..OFF_MAGIC + 2].copy_from_slice(&MAGIC.to_le_bytes());
+        bin[OFF_PAYLOAD_SIZE..OFF_PAYLOAD_SIZE + 4]
+            .copy_from_slice(&(payload_len as u32).to_le_bytes());
+        bin[OFF_PAYLOAD_OFFSET..OFF_PAYLOAD_OFFSET + 2]
+            .copy_from_slice(&(HEADER_SIZE as u16).to_le_bytes());
+        bin[OFF_SIG_ID..OFF_SIG_ID + 2].copy_from_slice(&signature_id.to_le_bytes());
+        bin
+    }
+
+    #[test]
+    fn unknown_slot_is_uncheckable() {
+        let s = verify_signature(&fake_image(3, 32)).unwrap();
+        assert_eq!(s.signature_id, 3);
+        assert_eq!(s.valid, None);
+    }
+
+    #[test]
+    fn slot2_garbage_signature_is_invalid() {
+        // A slot-2 header with an all-zero signature must not verify.
+        let s = verify_signature(&fake_image(2, 32)).unwrap();
+        assert_eq!(s.signature_id, 2);
+        assert_eq!(s.valid, Some(false));
+    }
+
+    #[test]
+    fn slot2_pubkey_is_a_valid_point() {
+        // The embedded key must decode (a bad key would make every check error).
+        assert!(VerifyingKey::from_bytes(&SLOT2_PUBKEY).is_ok());
+    }
 }

@@ -9,7 +9,7 @@ mod thumb;
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
-use elgato::{inspect, sha256_hex, Target, HEADER_SIZE};
+use elgato::{inspect, sha256_hex, verify_signature, Target, HEADER_SIZE};
 use std::path::PathBuf;
 
 #[derive(Parser)]
@@ -43,6 +43,8 @@ enum Cmd {
     },
     /// Check that the patched image differs from the original only where it should.
     Verify { original: PathBuf, patched: PathBuf },
+    /// Verify the Ed25519 signature of a .bin against Elgato's public slot-2 key.
+    Signature { bin: PathBuf },
 }
 
 #[derive(Copy, Clone, ValueEnum)]
@@ -65,7 +67,29 @@ fn main() -> Result<()> {
             force,
         } => cmd_patch(&bin, &out, strategy, stub.as_deref(), force),
         Cmd::Verify { original, patched } => cmd_verify(&original, &patched),
+        Cmd::Signature { bin } => cmd_signature(&bin),
     }
+}
+
+fn cmd_signature(path: &std::path::Path) -> Result<()> {
+    let bin = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    let s = verify_signature(&bin)?;
+    println!("file               {}", path.display());
+    println!("signature slot     {}", s.signature_id);
+    match s.valid {
+        Some(true) => {
+            println!("[OK] signature VALID (Elgato slot-2 key). Genuine, unmodified image.")
+        }
+        Some(false) => {
+            println!("[x] signature INVALID. The image is modified or not signed by Elgato");
+            println!("    (a patched image is expected to be invalid — we lack the private key).");
+        }
+        None => println!(
+            "[?] no public key for slot {} — cannot check.",
+            s.signature_id
+        ),
+    }
+    Ok(())
 }
 
 fn cmd_inspect(path: &std::path::Path) -> Result<()> {
@@ -89,6 +113,14 @@ fn cmd_inspect(path: &std::path::Path) -> Result<()> {
     };
     println!("sha256 (full)      {}{}", c.full_sha256, full_match);
     println!("sha256 (payload)   {}", c.payload_sha256);
+    if let Ok(s) = verify_signature(&bin) {
+        let v = match s.valid {
+            Some(true) => "VALID (Elgato slot-2 key)",
+            Some(false) => "INVALID (modified or unsigned)",
+            None => "unknown slot (no key)",
+        };
+        println!("signature          slot {} — {}", s.signature_id, v);
+    }
     println!();
     if c.is_exact_target {
         println!("[OK] EXACT TARGET: Elgato Key Light 1.0.3-222. Compatible with the fix.");

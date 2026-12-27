@@ -709,7 +709,11 @@ fn cmd_bypass(host: &str, restore: bool, yes: bool) -> Result<()> {
     } else {
         VERIFIER_BYPASS_WORD
     };
-    let at = format!("ATSE={:08X}[{:08X}]", VERIFIER_ADDR, word);
+    // ATSE edits a 32-bit register: `ATSE=<address>,<value>` (comma, two hex parts).
+    // The firmware's usage string `ATSE=REGISTER[VALUE]` uses `[]` as placeholder
+    // notation, not literal brackets; the comma form is the one proven on Realtek
+    // hardware (schlarpc Key Light Mini RE). Still unverified on this RTL8195A build.
+    let at = format!("ATSE={:08X},{:08X}", VERIFIER_ADDR, word);
     println!("=== SIGNATURE BYPASS (EXPERIMENTAL / untested on RTL8195A) ===");
     println!("target             verifier FUN_3004a1b0 @ 0x{VERIFIER_ADDR:08x}");
     println!(
@@ -720,8 +724,11 @@ fn cmd_bypass(host: &str, restore: bool, yes: bool) -> Result<()> {
             "write movs r0,#0; bx lr (returns 'valid')"
         }
     );
-    println!("read (confirm)     POST /elgato/uart  body: ATSD={VERIFIER_ADDR:08X}");
     println!("write (poke)       POST /elgato/uart  body: {at}");
+    println!("note               /elgato/uart always returns HTTP 200 with an EMPTY body;");
+    println!("                   AT output goes to the physical UART, so the write cannot be");
+    println!("                   confirmed over HTTP. Verify by attempting the signed-image");
+    println!("                   step, or read the UART.");
     println!();
     if !yes {
         println!("DRY-RUN. Nothing sent. Re-run with --yes to actually execute.");
@@ -737,7 +744,7 @@ fn cmd_bypass(host: &str, restore: bool, yes: bool) -> Result<()> {
     {
         bail!("refused: the light is not board 53 / build 222. Run `probe` first.");
     }
-    println!("[1/2] reading current word at 0x{VERIFIER_ADDR:08x} (ATSD)…");
+    println!("[1/2] ATSD read at 0x{VERIFIER_ADDR:08x} (goes to UART; HTTP body is empty)…");
     let r = http::request(
         host,
         "POST",
@@ -745,22 +752,22 @@ fn cmd_bypass(host: &str, restore: bool, yes: bool) -> Result<()> {
         Some(format!("ATSD={VERIFIER_ADDR:08X}").as_bytes()),
     )?;
     println!(
-        "      HTTP {} / {} bytes: {}",
+        "      HTTP {} / {} bytes (expected 200 / 0)",
         r.status,
-        r.body.len(),
-        String::from_utf8_lossy(&r.body).trim()
+        r.body.len()
     );
-    println!("[2/2] writing (ATSE)…");
+    println!("[2/2] ATSE write…");
     let r = http::request(host, "POST", "/elgato/uart", Some(at.as_bytes()))?;
     println!(
-        "      HTTP {} / {} bytes: {}",
+        "      HTTP {} / {} bytes (expected 200 / 0)",
         r.status,
-        r.body.len(),
-        String::from_utf8_lossy(&r.body).trim()
+        r.body.len()
     );
     println!();
-    println!("If the response does not confirm the write, the /elgato/uart body format may");
-    println!("differ on the RTL8195A — adjust in http/main and retry (no panic).");
+    println!("HTTP 200 only means the command was queued, not that the write landed:");
+    println!("/elgato/uart never returns AT output. If the bypass seems not to work, the");
+    println!("likely cause is the ATSE argument separator or the verifier address, not the");
+    println!("HTTP layer — confirm on the UART before flashing.");
     Ok(())
 }
 

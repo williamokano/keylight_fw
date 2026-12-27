@@ -72,6 +72,9 @@ stub for `thumbv7m-none-eabi`, and runs the emulation validator (which needs no 
 
 ## Open work
 
-- Confirm the `POST /elgato/uart` body format on RTL8195A and the semantics of `ATSC`.
+- ~~Confirm the `POST /elgato/uart` body format on RTL8195A and the semantics of `ATSC`.~~
+  Done: body is raw `NAME=args`; `ATSE=<addr>,<value>`, `ATSC` clears the OTA signature
+  marker; the endpoint never returns AT output over HTTP (always `200`, empty body). See
+  `docs/REVERSING.md` §7.
 - Confirm how the SDRAM region is loaded at boot (that appended bytes map at `0x30088000`).
 - Bench-validate the bypass + OTA on real hardware before removing the flash guard.
