@@ -16,3 +16,6 @@ Cargo.lock           # (workspace de libs+bins: manter? mantemos p/ reprodutibil
 
 # backups de firmware gravados em campo (contêm imagem da luz do usuário)
 backups/
+
+# Local-only investigation recap (device IP/SSID and working notes); not for the repo.
+SUMMARY.md
