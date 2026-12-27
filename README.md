@@ -89,7 +89,11 @@ Long-running steps show a progress bar when run in a terminal (`build.sh` and
 cargo run -p kl-patcher -- inspect  Firmware_Key_Light.bin
 cargo run -p kl-patcher -- patch    Firmware_Key_Light.bin -o out/patched.bin --strategy detour --stub firmware-fix/stub.bin
 cargo run -p kl-patcher -- verify   Firmware_Key_Light.bin out/patched.bin
+cargo run -p kl-patcher -- signature Firmware_Key_Light.bin   # Ed25519 check vs Elgato's slot-2 key
 python3 validate/emulate.py firmware-fix/target/thumbv7m-none-eabi/release/kl-firmware-fix-validate.bin
+
+# recover ~140 function names from the firmware's own trace strings
+python3 scripts/recover_symbols.py --firmware Firmware_Key_Light.bin --json scripts/symbols.json
 
 # reproduce the bug & validate the fix on the REAL machine code (no hardware)
 ./emulator/run_case_study.sh firmware/Firmware_Key_Light.bin

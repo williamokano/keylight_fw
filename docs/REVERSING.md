@@ -61,8 +61,42 @@ Link-state signal for the fix: the app keeps the lwip netif pointer in the globa
   disassemble and emulate.
 - Pointer-consensus base recovery technique: see the project history.
 
+## 6. Symbol recovery (`scripts/recover_symbols.py`)
+
+The firmware traces with `TRACE("[%s: %s:%d:%s] …", __func__, …)`, so most functions carry
+their own name as a C string and load its address in the function body — here almost always
+with `addw rd, pc, #imm` (also `adr`, a literal-pool `ldr`, or a `movw`/`movt` pair). The
+script finds every name-like string, finds the instruction that loads its address, attributes
+it to the containing function (nearest preceding Thumb prologue), and names a function when
+**exactly one** distinct name is loaded inside it. It needs no Ghidra; it splits the two code
+regions (SRAM `0x10006000`, SDRAM `0x30000000`) straight from the `.bin`.
+
+    python3 scripts/recover_symbols.py --firmware firmware/Firmware_Key_Light.bin \
+        --json scripts/symbols.json
+
+This recovers **142 functions** on 1.0.3-222, including `ElgatoHTTPD`, the HTTP/OTA/pairing
+handlers, `IntFirmwareSignatureVerify`, and the Wi-Fi driver's `wifi_autoreconnect` /
+`reconnect_timer`. A recovered name is a *label*, not a spec — read the function before
+trusting it. Technique ported from schlarpc/elgato-key-light-mini-firmware-re
+(`tools/ghidra_symbols.py`, MIT), which also documents our exact image as the older RTKWin
+format on the RTL8195A.
+
+## 7. `POST /elgato/uart` — body format and return channel (RESOLVED)
+
+- **Body**: raw text `NAME=args`, split at the first `=`. The name is ≤4 chars (longer names
+  in the SDK tables are unreachable over HTTP). Memory read/write are `ATSD=<hex-addr>` and
+  `ATSE=<hex-addr>,<hex-value>` (comma, two parts). `ATSC` clears the OTA signature marker,
+  `ATSR` restores it.
+- **No return channel**: tested live on this device — every `POST /elgato/uart` answers
+  `HTTP 200` with `Content-Length: 0`, including `ATSD` reads and the big `ATS?` dump. AT
+  output goes to the physical UART only; it never comes back over HTTP. `GET` → 404, and a
+  request with an `Origin` header → 403 (the cross-origin block is active).
+- Signature verification is now checkable offline: `kl-patcher signature <bin>` (Ed25519 over
+  `SHA-512(header[0:64] ‖ payload)`, Elgato's public slot-2 key).
+
 ## RE to-do
 
-- Exact `POST /elgato/uart` body format and what `ATSC` does (for the flashing path).
 - How the SDRAM region (`0x30000000`) is loaded at boot (to confirm that bytes appended to
   the image are actually mapped at `0x30088000` at runtime).
+- Whether an HTTP read channel can be built via `ATSE` + a writable pointer that a response
+  field dereferences (the Mini's Path 2 found none from `displayName`/`productName`).
