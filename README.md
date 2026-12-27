@@ -1,9 +1,12 @@
 # keylight-fw — fixing the Elgato Key Light Wi-Fi reconnect
 
 The Elgato Key Light (MK.1) drops off the network and **does not reconnect on its own** —
-it only comes back after a power cycle. The cause, confirmed by reverse engineering, is a
-**one-shot reconnect timer**: after a single attempt the firmware disables its own timer,
-and if that attempt fails nothing retries. This repository contains:
+it only comes back after a power cycle. Reverse engineering found a real **one-shot reconnect
+weakness** in the app layer (after a single attempt the firmware disables its own timer). Note:
+forced disconnects on hardware all self-recover (the SDK auto-reconnect is robust), so the
+field trigger is likely a driver/ROM-level condition — see `docs/CASE-STUDY.md`. The practical
+fix is a dedicated WPA2-AES 2.4 GHz SSID; the firmware patch addresses the one-shot weakness.
+This repository contains:
 
 - `firmware-fix/` — the **fix**, written in Rust (`no_std`, Thumb-2), which re-arms the
   timer while the link is down.

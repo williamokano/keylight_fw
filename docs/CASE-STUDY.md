@@ -86,11 +86,31 @@ machine code, the real divergence, before ever writing to the light.
 
 ## Hardware reproduction: honest limits
 
-We tried to force the bug on the real light by toggling its AP (via a ZTE router helper),
-with a wired observer so access never dropped. Result: a clean AP outage — even **6 minutes**
-— **always self-recovered** (~14-20 s after the AP returned). The Realtek SDK auto-reconnect
-keeps retrying indefinitely for a simple beacon loss, so the one-shot app path is never the
-deciding factor in that case.
+We tried to force the bug on the real light (via a ZTE router helper, with a wired observer
+so our access never dropped). Three realistic scenarios, all with the same outcome:
+
+| forced scenario | result |
+|---|---|
+| clean AP off/on (2.5 min) | self-recovered in ~14 s |
+| long AP outage (6 min) | self-recovered in ~20 s |
+| wrong AP password / 4-way handshake failure (2.5 min) | self-recovered in ~15 s |
+
+The firmware's reconnect is **robust** for all of these — including auth failure, which we
+expected to hit the give-up path. The Realtek SDK auto-reconnect (in ROM) keeps retrying and
+recovers; the app's one-shot path is never the deciding factor in these cases.
+
+**Honest course-correction:** the one-shot weakness we found in the app layer is real code,
+but we have **not** proven it is the cause of the field symptom ("never reconnects until a
+power cycle"). None of the forced failures reproduced it. The real trigger is rarer and
+specific — and since even auth failure recovers, it is likely a **driver/ROM-level wedge**
+(e.g. PMF/802.11w SA-Query, a group-key rekey, or MU-MIMO on multi-antenna modern APs),
+consistent with it appearing on a ZTE and a TP-Link+pfSense but not a Fritz!Box.
+
+Implication: if the field bug is a driver hang, the app-layer patch may not fix it (the
+reconnect attempt would wedge too). The emulator proves the patch fixes the one-shot case;
+it does not prove the field symptom is that case. The reliable practical fix is the
+network-side mitigation (a dedicated WPA2-AES 2.4 GHz SSID, no WPA3/PMF/band-steering),
+which removes the triggering class.
 
 So the "never reconnects until power-cycle" symptom is **not** a generic disconnect: it is a
 specific, intermittent condition on this router (a particular deauth reason / group-rekey

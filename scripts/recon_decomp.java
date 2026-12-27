@@ -28,10 +28,9 @@ public class recon_decomp extends GhidraScript {
     public void run() throws Exception {
         long BASE = 0x30000000L;
         String[] names = {
-            "sig_invalid","sig_verify_failed","IntFwSigVerify_tag",
-            "AT_EDIT_REGISTER","AT_CLEAR_OTA_SIG","elgato_uart","fw_update_execute"
+            "failed_try_again","dxWiFi_ConnectWithSSID","dxWiFi_Disconnect","dxWiFi_Connect","connect_fail_bssid"
         };
-        long[] offs = { 0x27084, 0x28B08, 0x27A38, 0x4E8B8, 0x4E900, 0xD814, 0xD77C };
+        long[] offs = { 0x42BC9, 0x1404, 0x3465, 0x154E, 0x51EE4 };
 
         FunctionManager fm = currentProgram.getFunctionManager();
         ReferenceManager rm = currentProgram.getReferenceManager();
