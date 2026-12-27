@@ -11,6 +11,13 @@ describe the feature and why it matters — not the merge commits.
 
 ## [Unreleased]
 
+### Added
+- Docker `HEALTHCHECK`: the container is reported unhealthy when a mounted log
+  dir (`LOG_PATH`, default `/logs`) is not writable by the user the tool runs as
+  — so a misconfigured volume surfaces instead of silently losing logs. It does
+  **not** probe the light: the light going offline is what we are here to observe,
+  not a container fault. With no log dir mounted the container is healthy.
+
 ### Changed
 - Docker image is now NAS-friendly, the LinuxServer.io way: the entrypoint, when
   started as root, **chowns the mounted data dirs** (`/logs`, `/data`, plus any in

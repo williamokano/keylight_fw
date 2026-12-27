@@ -43,7 +43,12 @@ FROM alpine:3
 RUN apk add --no-cache su-exec
 COPY --from=builder /kl-tool /usr/local/bin/kl-tool
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+COPY docker-healthcheck.sh /usr/local/bin/docker-healthcheck.sh
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh /usr/local/bin/docker-healthcheck.sh
+# Health = can we write the log file (if a log dir is mounted); it does NOT probe
+# the light, since the light going offline is what we are here to observe.
+HEALTHCHECK --interval=60s --timeout=10s --start-period=20s --retries=3 \
+    CMD ["/usr/local/bin/docker-healthcheck.sh"]
 # The entrypoint drops privileges (default 1000:1000, or PUID/PGID) then runs the
 # command, so the full command — kl-tool included — is given via CMD / `command:`.
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]

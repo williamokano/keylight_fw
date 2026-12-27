@@ -12,6 +12,7 @@ on:
       - "Dockerfile"
       - ".dockerignore"
       - "docker-entrypoint.sh"
+      - "docker-healthcheck.sh"
       - "Cargo.toml"
       - "Cargo.lock"
       - "crates/**"
