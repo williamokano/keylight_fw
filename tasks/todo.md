@@ -1,34 +1,57 @@
-# Tasks — port Mini-RE techniques
+# Status & notes
 
-## 1. Symbol recovery (trace-string → function names)
-- [ ] Tool that maps the firmware's own `[%s: ...]` trace-name strings to the
-      functions that load them (ghidra_symbols.py technique), Capstone-based,
-      on the SDRAM app region @ 0x30000000.
-- [ ] Emit a names map (JSON + table); commit tool + output.
-- [ ] Verify a few known names land on sensible functions.
+Living checklist. For the full picture see `README.md` and `docs/`.
 
-## 2. Fix ATSE syntax in `bypass`
-- [ ] Change `ATSE=ADDR[VALUE]` → `ATSE=ADDR,VALUE` (comma, two parts), per
-      the Mini's hardware-proven syntax. Same for the ATSD confirm line if needed.
-- [ ] Note the remaining uncertainty (still unverified on our HW) in code/docs.
+## Done
+- [x] Locate & identify the firmware (board 53, 1.0.3-222, RTKWin, RTL8195A / Cortex-M3).
+- [x] Recover the memory map: SRAM `0x10006000` (Section 0) + SDRAM `0x30000000` (app).
+- [x] Root-cause the bug: one-shot reconnect timer in `HomeKitJobManager_Loop`
+      (`FUN_300003ae`); `FUN_30000346` disables it; only a disconnect event re-arms.
+- [x] **Complete fix**: Rust stub (`firmware-fix/`) reads the lwip netif IP
+      (`*(*0x300010ac + 4)`), re-arms while down, disables when connected. No placeholder.
+- [x] Patcher: inspect / patch (nop-disable, detour, with KLFX marker check) / verify.
+- [x] Network tool: `probe` (tested on the real light), backup, bypass/flash (dry-run).
+- [x] Emulation validator (Unicorn) proving both branches against the real stub.
+- [x] **Re-hosting harness** (`emulator/`): runs the real firmware timer code, reproduces the
+      one-shot bug on the original image and validates the fix on the patched image.
+- [x] `kl-tool dump` (ATSD over HTTP) — EXPERIMENTAL; confirmed on HW that /elgato/uart has no
+      HTTP return channel (reads come back empty), so memory read-back needs UART/SWD.
+- [x] `kl-tool provision` (switch Wi-Fi via the setup-page AES scheme) — PROVEN on hardware
+      (HTTP 200, reboot, rejoined on the new SSID). PUT works in-place (no setup/AP mode).
+- [x] `kl-tool watch` (reachability transitions) for the AP-toggle hardware bug test; runs
+      forever with `--minutes 0`, UTC-stamped + hourly heartbeat.
+- [x] `kl-tool selftest` (regression probe of all endpoints) + `kl-tool disconnect` (ATWD
+      force-disconnect, real-hardware fix validator). docs/RUNBOOK.md added.
+- [x] Signature verifier `FUN_3004a1b0` + HTTP bypass path (`/elgato/uart` + `ATSE`).
+      ATSE syntax corrected to `ATSE=<addr>,<value>` (comma), Mini-proven.
+- [x] **Symbol recovery** (`scripts/recover_symbols.py` + `scripts/symbols.json`): 142
+      functions named from the firmware's own trace strings (incl. `wifi_autoreconnect`,
+      `reconnect_timer`, `ElgatoHTTPD`, `IntFirmwareSignatureVerify`).
+- [x] **Offline signature check** (`kl-patcher signature`): Ed25519 over
+      `SHA-512(header[0:64] ‖ payload)`, Elgato slot-2 key. Original VALID, patched INVALID.
+- [x] Confirmed `/elgato/uart` behaviour live: body is raw `NAME=args`; always `HTTP 200`
+      with an empty body (AT output only on the physical UART); `GET`→404; `Origin`→403.
+- [x] Docs (ARCHITECTURE, FLASHING, REVERSING, HARDWARE) + illustrated lesson (docs/lesson).
+- [x] CI (GitHub Actions): fmt, clippy, test, build, stub build, emulation.
+- [x] **Docker image on GHCR** (`ghcr.io/williamokano/kl-tool`, amd64+arm64) to run `watch`
+      on an always-on host; compose file included.
 
-## 3. Real Ed25519 signature verification
-- [ ] Add signature verification against the public slot-2 key
-      (SHA-512 over header[0:64] ‖ payload, Ed25519 verify of bytes[64:128]).
-- [ ] Wire into kl-patcher (new subcommand or extend verify).
-- [ ] Prove: original verifies VALID, patched verifies INVALID.
+## Open (hardware-only; needs the bench + UART recovery)
+- [ ] Phase-2 full-system re-host (virtual light reachable by curl): needs the Realtek ROM
+      (SWD/chip-off dump) + peripheral models + lwip↔TAP (Renode / HALucinator-style).
+- [ ] Confirm the SDRAM region is loaded at boot (appended bytes map at `0x30088000`).
+- [ ] Bench-validate the bypass + OTA before removing the flash guard.
+- [ ] Capture the field bug on the UART over days (the "never reconnects" trigger is still
+      not reproduced; see SUMMARY.md and docs/CASE-STUDY.md).
 
-## Review
+## Ideas (software, not yet done)
+- [ ] Decompile the SDK Wi-Fi auto-reconnect path now that it is named (`wifi_autoreconnect`,
+      `reconnect_timer` in SRAM) and cross-check against the app-side one-shot finding, to
+      narrow whether the field symptom is app-level or a driver/ROM wedge.
+- [ ] Investigate an HTTP read channel via `ATSE` + a response field that dereferences a
+      writable pointer (the Mini's Path 2 found none from `displayName`/`productName`).
 
-- **#1 Symbol recovery** — `scripts/recover_symbols.py` + committed `scripts/symbols.json`.
-  Reads the two code regions straight from the `.bin` (`--firmware`); handles `addw`/`subw`,
-  `adr`, pool `ldr`, and `movw`/`movt`. Recovers **142** functions on 1.0.3-222, incl.
-  `wifi_autoreconnect`, `reconnect_timer`, `ElgatoHTTPD`, the HTTP/OTA/pairing handlers.
-- **#2 ATSE syntax** — `bypass` now sends `ATSE=<addr>,<value>` (comma, Mini-proven) and the
-  messaging reflects that `/elgato/uart` always returns an empty body (write can't be
-  confirmed over HTTP). Still unverified on our hardware; noted in code.
-- **#3 Signature verification** — `kl-patcher signature <bin>` + a line in `inspect`.
-  Ed25519 over `SHA-512(header[0:64] ‖ payload)` with Elgato's public slot-2 key. Proven:
-  original VALID, patched INVALID. 3 CI-safe unit tests added.
-- Gates: `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace` (7 tests) pass.
-- Docs: README usage, `docs/REVERSING.md` §6–7, and the resolved AGENTS open-work item.
+## Invariants (per-build — see docs/ARCHITECTURE.md)
+patch site `0x30000434` (payload `0x22F94`, `ff f7 87 ff`) · stub base `0x30088000` ·
+netif global `0x300010ac` (IPv4 at `+4`) · verifier `0x3004a1b0` (entry `f0 b5 1f 46`) ·
+payload SHA-256 `f681b4…3ff62`.
