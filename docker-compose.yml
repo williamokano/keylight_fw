@@ -1,0 +1,22 @@
+# Run kl-tool `watch` on an always-on host (NAS / home server).
+# It only opens a TCP connection to the light's HTTP port every 3s and logs
+# DOWN/UP transitions plus an hourly heartbeat — negligible CPU and power.
+#
+#   docker compose up -d        # start
+#   docker compose logs -f      # follow the reachability log
+#
+# Set the light's IP below (keep a DHCP reservation so it stays put).
+
+services:
+  kl-watch:
+    image: ghcr.io/williamokano/kl-tool:latest
+    container_name: kl-watch
+    command: ["watch", "--host", "192.168.178.51", "--minutes", "0"]
+    restart: unless-stopped
+    # The light is on the LAN; host networking is simplest and avoids NAT hairpin.
+    network_mode: host
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

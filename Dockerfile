@@ -1,0 +1,40 @@
+# Multi-stage build for kl-tool, the Key Light network tool.
+# Produces a fully static musl binary on a minimal Alpine runtime so it runs
+# anywhere (amd64 / arm64) with a tiny footprint — ideal as an always-on
+# `watch` container on a NAS or home server.
+
+FROM --platform=$BUILDPLATFORM rust:1-alpine AS builder
+RUN apk add --no-cache musl-dev
+WORKDIR /src
+
+# TARGETARCH is provided by buildx (amd64 / arm64); map it to a Rust musl target.
+ARG TARGETARCH
+RUN case "$TARGETARCH" in \
+      amd64) echo x86_64-unknown-linux-musl  > /rust-target ;; \
+      arm64) echo aarch64-unknown-linux-musl > /rust-target ;; \
+      *) echo "unsupported TARGETARCH=$TARGETARCH" >&2; exit 1 ;; \
+    esac && rustup target add "$(cat /rust-target)"
+
+# Cache dependencies first: copy only the manifests the kl-tool build needs.
+COPY Cargo.toml Cargo.lock ./
+COPY crates/kl-tool/Cargo.toml crates/kl-tool/Cargo.toml
+COPY crates/kl-patcher/Cargo.toml crates/kl-patcher/Cargo.toml
+RUN mkdir -p crates/kl-tool/src crates/kl-patcher/src \
+ && echo 'fn main() {}' > crates/kl-tool/src/main.rs \
+ && echo 'fn main() {}' > crates/kl-patcher/src/main.rs \
+ && cargo build --release -p kl-tool --target "$(cat /rust-target)" || true
+
+# Now the real sources.
+COPY crates/kl-tool/src crates/kl-tool/src
+COPY crates/kl-patcher/src crates/kl-patcher/src
+RUN touch crates/kl-tool/src/main.rs \
+ && cargo build --release -p kl-tool --target "$(cat /rust-target)" \
+ && cp "target/$(cat /rust-target)/release/kl-tool" /kl-tool
+
+FROM alpine:3
+RUN adduser -D -u 10001 klt
+COPY --from=builder /kl-tool /usr/local/bin/kl-tool
+USER klt
+ENTRYPOINT ["kl-tool"]
+# Default: watch forever. Override HOST via `command:` / `docker run ... watch --host <ip> --minutes 0`.
+CMD ["watch", "--minutes", "0"]
