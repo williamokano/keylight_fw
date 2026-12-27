@@ -105,6 +105,23 @@ cargo run -p kl-tool -- bypass --host 192.168.178.51     # dry-run of the signat
 cargo run -p kl-tool -- dump   --host 192.168.178.51 --start 0x30000000 --len 4096 --out dump.bin  # ATSD backup (dry-run)
 ```
 
+## Run `watch` in Docker (on an always-on host)
+
+Watching for a drop-that-doesn't-recover takes days, so it belongs on a NAS/home server,
+not your desktop. The image is a ~15 MB static musl binary (amd64 + arm64), published to GHCR
+by [`.github/workflows/docker.yml`](.github/workflows/docker.yml):
+
+```bash
+docker pull ghcr.io/williamokano/kl-tool:latest
+docker run -d --name kl-watch --network host --restart unless-stopped \
+  ghcr.io/williamokano/kl-tool:latest watch --host 192.168.178.51 --minutes 0
+docker logs -f kl-watch     # DOWN/UP transitions + an hourly heartbeat
+```
+
+Or use [`docker-compose.yml`](docker-compose.yml) (`docker compose up -d`). `--minutes 0`
+means watch forever. Any subcommand works in the container (`probe`, `selftest`, …), since
+`kl-tool` is the entrypoint. Keep a DHCP reservation so the light's IP stays put.
+
 ## Flashing the light
 
 The patched image is **not validly signed** (we don't have Elgato's private key). For the

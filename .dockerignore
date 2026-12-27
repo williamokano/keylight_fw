@@ -1,0 +1,14 @@
+# Keep the build context tiny: only Cargo manifests + crate sources are needed.
+target/
+firmware-fix/target/
+firmware/
+backups/
+*.bin
+.git/
+docs/
+emulator/
+validate/
+scripts/
+tasks/
+*.md
+.github/

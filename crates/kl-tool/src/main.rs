@@ -119,6 +119,7 @@ enum Cmd {
     Watch {
         #[arg(long, default_value = "192.168.178.51")]
         host: String,
+        /// Minutes to watch; 0 = forever (the mode for a long-running container).
         #[arg(long, default_value_t = 10)]
         minutes: u64,
     },
@@ -233,24 +234,38 @@ fn json_escape(s: &str) -> String {
 }
 
 fn cmd_watch(host: &str, minutes: u64) -> Result<()> {
-    println!("=== WATCH {host} for {minutes} min (no commands sent) ===");
-    println!("Toggle the AP off, wait, then on; see whether the light comes back by itself.");
-    println!("Ctrl-C to stop.\n");
+    // minutes == 0 means watch forever (the intended mode for a long-running container).
+    let forever = minutes == 0;
+    if forever {
+        println!("=== WATCH {host} forever (no commands sent) ===");
+    } else {
+        println!("=== WATCH {host} for {minutes} min (no commands sent) ===");
+    }
+    println!("Logs only state changes (DOWN/UP) plus an hourly heartbeat. Ctrl-C to stop.\n");
     let start = std::time::Instant::now();
     let limit = std::time::Duration::from_secs(minutes * 60);
     let mut last = http::reachable(host, 2);
     let mut down_since: Option<u64> = None;
-    println!("t=0      start: {}", if last { "UP" } else { "DOWN" });
-    while start.elapsed() < limit {
+    let mut next_heartbeat = std::time::Duration::from_secs(3600);
+    println!("{} start: {}", stamp(0), if last { "UP" } else { "DOWN" });
+    while forever || start.elapsed() < limit {
         let up = http::reachable(host, 2);
         let t = start.elapsed().as_secs();
         if last && !up {
             down_since = Some(t);
-            println!("t={t:<5}  DOWN");
+            println!("{} DOWN", stamp(t));
         } else if !last && up {
             let dur = down_since.map(|d| t - d).unwrap_or(0);
-            println!("t={t:<5}  UP  (was down ~{dur}s, self-recovered)");
+            println!("{} UP  (was down ~{dur}s, self-recovered)", stamp(t));
             down_since = None;
+        }
+        if start.elapsed() >= next_heartbeat {
+            let state = match down_since {
+                Some(d) => format!("DOWN (since t={d}s)"),
+                None => "UP".to_string(),
+            };
+            println!("{} heartbeat: {state}", stamp(t));
+            next_heartbeat += std::time::Duration::from_secs(3600);
         }
         last = up;
         std::thread::sleep(std::time::Duration::from_secs(3));
@@ -260,6 +275,35 @@ fn cmd_watch(host: &str, minutes: u64) -> Result<()> {
         None => println!("\nended UP."),
     }
     Ok(())
+}
+
+/// A log stamp carrying both wall-clock UTC and elapsed seconds, e.g.
+/// `[2026-12-27T12:34:56Z t=3600]`. Container logs want a real timestamp, not just t=.
+fn stamp(elapsed_secs: u64) -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    // Civil date from Unix seconds (Howard Hinnant's algorithm), UTC.
+    let days = (now / 86400) as i64;
+    let secs_of_day = now % 86400;
+    let (h, mi, s) = (
+        secs_of_day / 3600,
+        (secs_of_day % 3600) / 60,
+        secs_of_day % 60,
+    );
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("[{y:04}-{m:02}-{d:02}T{h:02}:{mi:02}:{s:02}Z t={elapsed_secs}]")
 }
 
 fn cmd_provision(host: &str, ssid: &str, pass: &str, security: u8, yes: bool) -> Result<()> {
