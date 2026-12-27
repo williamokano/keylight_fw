@@ -39,9 +39,13 @@ RUN touch crates/kl-tool/src/main.rs \
  && cp "target/$(cat /rust-target)/release/kl-tool" /kl-tool
 
 FROM alpine:3
-RUN adduser -D -u 10001 klt
+# su-exec lets the entrypoint drop from root to PUID:PGID (see docker-entrypoint.sh).
+RUN apk add --no-cache su-exec
 COPY --from=builder /kl-tool /usr/local/bin/kl-tool
-USER klt
-ENTRYPOINT ["kl-tool"]
-# Default: watch forever. Override HOST via `command:` / `docker run ... watch --host <ip> --minutes 0`.
-CMD ["watch", "--minutes", "0"]
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+# The entrypoint drops privileges (default 1000:1000, or PUID/PGID) then runs the
+# command, so the full command — kl-tool included — is given via CMD / `command:`.
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
+# Default: watch forever. Override via `command:` / `docker run ... kl-tool watch --host <ip> --minutes 0`.
+CMD ["kl-tool", "watch", "--minutes", "0"]

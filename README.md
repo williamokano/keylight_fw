@@ -118,13 +118,20 @@ by [`.github/workflows/docker.yml`](.github/workflows/docker.yml):
 ```bash
 docker pull ghcr.io/williamokano/kl-tool:latest
 docker run -d --name kl-watch --network host --restart unless-stopped \
-  ghcr.io/williamokano/kl-tool:latest watch --host 192.168.178.51 --minutes 0
+  -e PUID=1001 -e PGID=100 \
+  ghcr.io/williamokano/kl-tool:latest kl-tool watch --host 192.168.178.51 --minutes 0
 docker logs -f kl-watch     # DOWN/UP transitions + an hourly heartbeat
 ```
 
 Or use [`docker-compose.yml`](docker-compose.yml) (`docker compose up -d`). `--minutes 0`
-means watch forever. Any subcommand works in the container (`probe`, `selftest`, …), since
-`kl-tool` is the entrypoint. Keep a DHCP reservation so the light's IP stays put.
+means watch forever. Any subcommand works (`kl-tool probe`, `kl-tool selftest`, …). Keep a
+DHCP reservation so the light's IP stays put.
+
+**NAS permissions.** The container drops from root to `PUID:PGID` (default `1000:1000`), the
+LinuxServer.io way — set them to your NAS user (`id`) so anything written to a mounted volume
+(a `backup`/`dump` output, or a `tee`'d log file) is owned by you. `docker run --user
+1001:100` works too. Because the command is run after the privilege drop, pass the whole
+command including `kl-tool`.
 
 ## Flashing the light
 

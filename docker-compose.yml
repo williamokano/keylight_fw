@@ -11,7 +11,13 @@ services:
   kl-watch:
     image: ghcr.io/williamokano/kl-tool:latest
     container_name: kl-watch
-    command: ["watch", "--host", "192.168.178.51", "--minutes", "0"]
+    # The entrypoint runs this whole command (kl-tool included) as PUID:PGID.
+    command: ["kl-tool", "watch", "--host", "192.168.178.51", "--minutes", "0"]
+    environment:
+      # Match your NAS user so anything written to a mounted volume is owned by
+      # you, not root. Find them with `id` (PUID = uid, PGID = gid).
+      - PUID=1001
+      - PGID=100
     restart: unless-stopped
     # The light is on the LAN; host networking is simplest and avoids NAT hairpin.
     network_mode: host
@@ -20,3 +26,11 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+    # `docker compose logs` already shows the reachability log (rotated above),
+    # so you usually need no file. If you DO want one on the NAS, mount a dir you
+    # own and tee into it — it will be written as PUID:PGID:
+    #
+    # volumes:
+    #   - /volume1/docker/kl-watch:/logs
+    # command: ["sh", "-c", "kl-tool watch --host 192.168.178.51 --minutes 0 | tee -a /logs/watch.log"]

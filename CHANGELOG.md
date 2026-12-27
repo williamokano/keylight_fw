@@ -11,6 +11,14 @@ describe the feature and why it matters — not the merge commits.
 
 ## [Unreleased]
 
+### Changed
+- Docker image is now NAS-friendly: an entrypoint drops from root to `PUID:PGID`
+  (default `1000:1000`), the LinuxServer.io way, so files written to a mounted
+  volume (a `backup`/`dump` output, or a `tee`'d log) are owned by your own user
+  rather than root. A plain `docker run --user 1001:100` is honoured too. Because
+  the command runs after the privilege drop, pass the whole command including the
+  `kl-tool` binary (e.g. `kl-tool watch --minutes 0`).
+
 ## [0.1.0] - 2026-12-27
 
 First release of the Key Light reconnect-fix toolkit. It reverse-engineers the
