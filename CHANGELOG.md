@@ -1,0 +1,76 @@
+# Changelog
+
+All notable changes to this project are documented here.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and the project aims to follow [Semantic Versioning](https://semver.org/).
+
+Releases are cut by pushing a `vX.Y.Z` tag. The GitHub Release notes are taken
+verbatim from the matching section below, so write each entry for a human reader:
+describe the feature and why it matters — not the merge commits.
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-27
+
+First release of the Key Light reconnect-fix toolkit. It reverse-engineers the
+Elgato Key Light (MK.1 — board 53, firmware 1.0.3-222, Realtek RTL8195A) and
+gives you host tools to inspect it, talk to it over the network, and
+(experimentally) repair the firmware that makes it drop off Wi-Fi.
+
+### The fix
+- A `no_std` Thumb-2 stub (`firmware-fix/`) that addresses the root cause: the
+  app's reconnect timer is one-shot and disables itself after a single attempt,
+  so the light never comes back until a power cycle. The stub re-arms the timer
+  while the link is down and stands down once the lwip netif reports an IP — no
+  placeholder addresses, the real netif is read at `*(*0x300010ac + 4)`.
+- Proven in emulation: a Unicorn re-host runs the *real* firmware timer code,
+  reproduces the one-shot bug on the stock image, and shows the patch recovering.
+
+### `kl-patcher` — the firmware tool
+- `inspect` — identify a `.bin`, confirm it is the exact supported build by
+  SHA-256, and now also report Ed25519 signature validity.
+- `patch` — apply the fix as `nop-disable` (no new code) or `detour` (append the
+  stub and redirect the call), fixing up the Elgato header.
+- `verify` — confirm a patched image differs from the original only where intended.
+- `signature` — verify the Ed25519 signature offline against Elgato's public
+  slot-2 key (`SHA-512(header[0:64] ‖ payload)`): genuine images read VALID,
+  patched images read INVALID.
+
+### `kl-tool` — the network tool (HTTP on port 9123, no pairing needed)
+- `probe` — read model/board/firmware and assess fix compatibility.
+- `backup` — save the light's info/settings/Wi-Fi state as JSON.
+- `selftest` — regression-probe every endpoint; optional brightness round-trip.
+- `watch` — log reachability transitions to catch a drop that never recovers;
+  `--minutes 0` runs forever with a UTC timestamp and an hourly heartbeat, so it
+  can live in a container on an always-on host.
+- `disconnect` — force a Wi-Fi drop (`ATWD`) and watch whether the light recovers.
+- `provision` — switch the light to another Wi-Fi network the way the setup page
+  does (AES-128-CBC, key derived from accessory-info). Proven in-place on hardware.
+- `bypass` / `flash` — the experimental signature-bypass and OTA path, dry-run by
+  default, with the flashing guard intact. The `bypass` command uses the
+  hardware-proven `ATSE=<addr>,<value>` form.
+- `dump` — document the `ATSD`-over-HTTP memory-read attempt (see below).
+
+### Reverse engineering
+- `scripts/recover_symbols.py` — recover function names from the firmware's own
+  trace strings; names **142** functions on 1.0.3-222 (including
+  `wifi_autoreconnect`, `reconnect_timer`, `ElgatoHTTPD`, the HTTP/OTA/pairing
+  handlers and `IntFirmwareSignatureVerify`). The map is committed as
+  `scripts/symbols.json`.
+- Confirmed live that `POST /elgato/uart` always answers `HTTP 200` with an empty
+  body — AT output goes to the physical UART only, so there is **no memory
+  read-back channel over HTTP** (`GET` → 404, an `Origin` header → 403). The body
+  format is raw `NAME=args`.
+- Full write-ups in `docs/` (ARCHITECTURE, REVERSING, FLASHING, HARDWARE,
+  CASE-STUDY) and an illustrated lesson.
+
+### Packaging & CI
+- Multi-arch Docker image (amd64 + arm64) published to
+  `ghcr.io/williamokano/kl-tool` — a ~15 MB static binary, ideal for running
+  `watch` on a NAS or home server (`docker-compose.yml` included).
+- GitHub Actions: fmt, clippy, tests, workspace build, the `thumbv7m` stub build,
+  and the emulation validator.
+
+[Unreleased]: https://github.com/williamokano/keylight_fw/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/williamokano/keylight_fw/releases/tag/v0.1.0
