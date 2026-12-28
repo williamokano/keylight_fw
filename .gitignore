@@ -19,3 +19,7 @@ backups/
 
 # Local-only investigation recap (device IP/SSID and working notes); not for the repo.
 SUMMARY.md
+
+# Python
+__pycache__/
+*.pyc

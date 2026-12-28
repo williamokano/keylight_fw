@@ -25,8 +25,9 @@ except ImportError:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--port", required=True, help="e.g. /dev/ttyACM0 (Pico) or /dev/ttyUSB0")
-    ap.add_argument("--baud", type=int, default=38400, help="RTL8195A LOGUART default is 38400")
+    ap.add_argument("--port", required=True, help="e.g. /dev/ttyACM1 (Pico debugprobe) or /dev/ttyUSB0")
+    ap.add_argument("--baud", type=int, default=115200,
+                    help="app LOGUART is 115200; boot ROM/bootloader is 38400 (see docs/HARDWARE.md)")
     ap.add_argument("--out", default="uart.log")
     args = ap.parse_args()
 

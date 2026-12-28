@@ -87,16 +87,39 @@ format on the RTL8195A.
   in the SDK tables are unreachable over HTTP). Memory read/write are `ATSD=<hex-addr>` and
   `ATSE=<hex-addr>,<hex-value>` (comma, two parts). `ATSC` clears the OTA signature marker,
   `ATSR` restores it.
-- **No return channel**: tested live on this device — every `POST /elgato/uart` answers
-  `HTTP 200` with `Content-Length: 0`, including `ATSD` reads and the big `ATS?` dump. AT
-  output goes to the physical UART only; it never comes back over HTTP. `GET` → 404, and a
+- **No HTTP return channel — but the physical UART is one**: tested live — every
+  `POST /elgato/uart` answers `HTTP 200` with `Content-Length: 0`. AT output goes to the
+  **physical LOGUART only**. With a UART probe wired to J8 (see `docs/HARDWARE.md`) that output
+  is readable, which turns `ATSD` into a working memory-read primitive (HTTP as command channel,
+  UART as return channel — or, with RX also wired, the UART console as both). `GET` → 404, and a
   request with an `Origin` header → 403 (the cross-origin block is active).
+- `ATSD=<addr>` prints **four 32-bit words (16 bytes)** per call:
+  `ADDR:   w0   w1   w2   w3` after an `[ATSD]: _AT_SYSTEM_DUMP_REGISTER_` header. Words are the
+  little-endian memory values. Verified: `ATSD=3004A1B0` → `0x461FB5F0` (the verifier entry,
+  matching `docs/FLASHING.md`); `ATSD=10006004` → `574B5452` (`"RTKW"`).
 - Signature verification is now checkable offline: `kl-patcher signature <bin>` (Ed25519 over
   `SHA-512(header[0:64] ‖ payload)`, Elgato's public slot-2 key).
 
+## 8. Live memory map and the boot-ROM dump (via `ATSD`)
+
+Confirmed by live `ATSD` reads (see `docs/HARDWARE.md` Part 3 and `scripts/atsd_dump_uart.py`):
+
+| Region | Address | Size | Notes |
+|---|---|---|---|
+| **Boot ROM** | `0x10100000` (aliased at `0x00000000`) | ~320 KB (`…–0x10150000`) | Cortex-M vector table, SP `0x1FFFFFFC`; `ROM Version: 0.3`. Not present in the firmware image. |
+| SRAM (Image2) | `0x10006000` | `0x22B40` | `RTKWin` sig at +4, `InfaStart @ 0x10006069` |
+| SDRAM (Image3) | `0x30000000` | `0x87E31` | application code |
+| Flash XIP | `0x98000000` | — | reads as zero (not XIP-mapped at runtime; use J7/SWD for flash) |
+
+The boot ROM holds the SDK code we could not recover statically (the finite reconnect-count
+loop behind `RECONNECTION FAILURE`). It is now dumpable without SWD — the gate to full
+re-hosting (`docs/CASE-STUDY.md`) is open.
+
 ## RE to-do
 
+- Disassemble the dumped boot ROM and find the SDK auto-reconnect / finite-retry loop behind
+  `RECONNECTION FAILURE` — the decision that determines whether the app patch is the right fix.
+- Find a flash read path for the bootloader (`Image1`) and config/keys: flash is not XIP-mapped
+  at `0x98000000` at runtime, so use J7 `FW DOWNLOAD` or SWD.
 - How the SDRAM region (`0x30000000`) is loaded at boot (to confirm that bytes appended to
   the image are actually mapped at `0x30088000` at runtime).
-- Whether an HTTP read channel can be built via `ATSE` + a writable pointer that a response
-  field dereferences (the Mini's Path 2 found none from `displayName`/`productName`).
