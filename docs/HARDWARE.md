@@ -163,8 +163,10 @@ Both parse the `ADDR: w0 w1 w2 w3` lines, retry missing addresses, and assemble 
 | Flash XIP | `0x98000000` | — | **reads as zero** — flash is not XIP-mapped here at runtime; use J7 FW-DOWNLOAD or SWD for flash |
 | Signature verifier fn | `0x3004A1B0` | — | reads `0x461FB5F0` — matches the prediction in `docs/FLASHING.md` |
 
-The boot ROM is the artifact that could not be recovered from the firmware image statically
-(the SDK's finite reconnect-count loop lives there). `ATSD` makes it dumpable with no SWD.
+The boot ROM is the artifact not present in the firmware image. Its strings show it holds the
+boot code + RF/PHY ODM driver + HAL only — **not** the Wi-Fi connection/reconnect logic (that is
+in the app image). `ATSD` makes it dumpable with no SWD; it is needed for faithful re-hosting, but
+the reconnect bug lives in the app image. See `docs/REVERSING.md` §8.
 
 > `ATSD` reads go through the CPU; reading an unmapped address could fault/hang the MCU
 > (recoverable by power-cycle). Probe a single word first (`ATSD=<addr>`) and only dump ranges

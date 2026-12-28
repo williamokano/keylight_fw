@@ -36,7 +36,8 @@ ARM, no `LDR` literal-pool load becomes a reference and nothing has xrefs.
 The reconnect timer is re-armed only by a **disconnect event** (job `0x1b` with
 `datalen==4`). The attempt's own result (`FUN_300000be(0x1b, result, 0, 0)`, `datalen==0`)
 does **not** re-arm. So: one drop → one attempt; if it fails, offline until a power cycle.
-The Realtek SDK loop (in ROM) also has a finite retry count and gives up.
+The Realtek SDK loop (in the app image's rtw driver — **not** the boot ROM; confirmed by the
+ROM dump, §8) also has a finite retry count and gives up.
 
 Patch site: `bl 0x30000346` at `0x30000434` (payload off `0x22F94`, bytes `ff f7 87 ff`).
 
@@ -111,14 +112,26 @@ Confirmed by live `ATSD` reads (see `docs/HARDWARE.md` Part 3 and `scripts/atsd_
 | SDRAM (Image3) | `0x30000000` | `0x87E31` | application code |
 | Flash XIP | `0x98000000` | — | reads as zero (not XIP-mapped at runtime; use J7/SWD for flash) |
 
-The boot ROM holds the SDK code we could not recover statically (the finite reconnect-count
-loop behind `RECONNECTION FAILURE`). It is now dumpable without SWD — the gate to full
-re-hosting (`docs/CASE-STUDY.md`) is open.
+The boot ROM holds the **boot code + the RF/PHY "ODM" driver + the HAL** (`rom_odm_msg`,
+`RTL8195A[HAL]` fault handlers, GPIO/UART/TIMR/SDR/CRYP) — the low-level radio/peripheral layer.
+It has **zero** high-level Wi-Fi strings (no `reconnect`/`assoc`/`deauth`/`beacon`/`scan`/`wpa`),
+so the **connection/reconnect state machine is NOT in the ROM** — it is in the app image's rtw
+driver (SRAM/SDRAM). This *corrects* an earlier assumption: "no direct xref to the reconnect loop
+in the image" was read as "it's in the ROM", but the loop is in the image, just reached via
+dispatch/string tables (e.g. `wifi_autoreconnect`'s pointer in a table at `0x30013388`). Dumping
+the ROM is still valuable — it is the primitives the app calls and is needed for faithful
+re-hosting (`docs/CASE-STUDY.md`) — but it is not where the bug's decision lives.
 
 ## RE to-do
 
-- Disassemble the dumped boot ROM and find the SDK auto-reconnect / finite-retry loop behind
-  `RECONNECTION FAILURE` — the decision that determines whether the app patch is the right fix.
+- Disassemble the SDK auto-reconnect / finite-retry loop behind `RECONNECTION FAILURE` — the
+  decision that determines whether the app patch is the right fix. **It lives in the app image**
+  (rtw driver, SRAM/SDRAM), *not* the boot ROM: the ROM dump (§8) contains only boot + RF/PHY/HAL
+  and zero reconnect strings. The loop is reached via dispatch/string tables — e.g.
+  `wifi_autoreconnect`'s Thumb pointer sits in a table at `0x30013388`, and format strings like
+  `"auto reconnect ... Count = %d"` are indexed from a string table, not loaded PC-relative. That
+  indirection is why a naive "no direct xref in the image" search earlier looked like "it's in ROM".
+  Following it needs a decompiler (Ghidra), not linear disassembly.
 - Find a flash read path for the bootloader (`Image1`) and config/keys: flash is not XIP-mapped
   at `0x98000000` at runtime, so use J7 `FW DOWNLOAD` or SWD.
 - How the SDRAM region (`0x30000000`) is loaded at boot (to confirm that bytes appended to
