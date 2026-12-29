@@ -51,6 +51,100 @@ pub fn decode_bl(bytes: [u8; 4], pc: u32) -> u32 {
     pc.wrapping_add(4).wrapping_add(off)
 }
 
+// ---------------------------------------------------------------------------
+// Address-generating loads used by symbol recovery (see `symbols.rs`).
+//
+// Each decoder is a *pure* function of the instruction halfword(s) and the
+// address the instruction sits at. The ones that read a literal pool return the
+// pool word's *address* (the caller reads the word from the image), so that
+// everything here stays memory-free and unit-testable with hand-encoded bytes.
+// `addr` is the address of the first halfword; the Thumb PC reads as
+// `(addr + 4) & ~3` for these forms.
+// ---------------------------------------------------------------------------
+
+#[inline]
+fn thumb_pc(addr: u32) -> u32 {
+    addr.wrapping_add(4) & !3
+}
+
+/// `ADR.W` — `addw rd, pc, #imm12` (hw1 `0xF20F`) or `subw rd, pc, #imm12`
+/// (hw1 `0xF2AF`). Returns the referenced address, or `None` if `hw1` is not an
+/// ADR.W or the second halfword is malformed (bit 15 set).
+pub fn adr_w_target(hw1: u16, hw2: u16, addr: u32) -> Option<u32> {
+    if hw1 != 0xF20F && hw1 != 0xF2AF {
+        return None;
+    }
+    if hw2 & 0x8000 != 0 {
+        return None;
+    }
+    let imm =
+        (((hw1 as u32 >> 10) & 1) << 11) | (((hw2 as u32 >> 12) & 7) << 8) | (hw2 as u32 & 0xFF);
+    let pc = thumb_pc(addr);
+    Some(if hw1 == 0xF20F {
+        pc.wrapping_add(imm)
+    } else {
+        pc.wrapping_sub(imm)
+    })
+}
+
+/// `ADR` T1 — `adr rd, label` (`0xA000..=0xA7FF`), PC-relative `+imm8*4`.
+pub fn adr_t1_target(hw: u16, addr: u32) -> Option<u32> {
+    if !(0xA000..=0xA7FF).contains(&hw) {
+        return None;
+    }
+    Some(thumb_pc(addr).wrapping_add((hw as u32 & 0xFF) * 4))
+}
+
+/// `LDR` literal T1 — `ldr rd, [pc, #imm8*4]` (`0x4800..=0x4FFF`). Returns the
+/// *address of the pool word* to load (not its value).
+pub fn ldr_lit_t1_pool(hw: u16, addr: u32) -> Option<u32> {
+    if !(0x4800..=0x4FFF).contains(&hw) {
+        return None;
+    }
+    Some(thumb_pc(addr).wrapping_add((hw as u32 & 0xFF) * 4))
+}
+
+/// `LDR.W` literal T2 — `ldr.w rd, [pc, #±imm12]` (hw1 `0xF8DF` add / `0xF85F`
+/// sub). Returns the *address of the pool word* to load.
+pub fn ldr_lit_t2_pool(hw1: u16, hw2: u16, addr: u32) -> Option<u32> {
+    if hw1 != 0xF8DF && hw1 != 0xF85F {
+        return None;
+    }
+    let imm = hw2 as u32 & 0x0FFF;
+    let pc = thumb_pc(addr);
+    Some(if hw1 == 0xF8DF {
+        pc.wrapping_add(imm)
+    } else {
+        pc.wrapping_sub(imm)
+    })
+}
+
+/// `MOVW rd, #imm16` (`0xF24x`/`0xF64x`). Returns `(rd, imm16)`.
+pub fn movw_parts(hw1: u16, hw2: u16) -> Option<(u8, u32)> {
+    if hw1 & 0xFBF0 != 0xF240 {
+        return None;
+    }
+    let rd = ((hw2 >> 8) & 0xF) as u8;
+    let imm = (((hw1 as u32 >> 10) & 1) << 11)
+        | (((hw2 as u32 >> 12) & 7) << 8)
+        | (hw2 as u32 & 0xFF)
+        | ((hw1 as u32 & 0xF) << 12);
+    Some((rd, imm))
+}
+
+/// `MOVT rd, #imm16` (`0xF2Cx`/`0xF6Cx`). Returns `(rd, imm16)` — the high half.
+pub fn movt_parts(hw1: u16, hw2: u16) -> Option<(u8, u32)> {
+    if hw1 & 0xFBF0 != 0xF2C0 {
+        return None;
+    }
+    let rd = ((hw2 >> 8) & 0xF) as u8;
+    let imm = (((hw1 as u32 >> 10) & 1) << 11)
+        | (((hw2 as u32 >> 12) & 7) << 8)
+        | (hw2 as u32 & 0xFF)
+        | ((hw1 as u32 & 0xF) << 12);
+    Some((rd, imm))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,6 +192,48 @@ mod tests {
             );
             assert_eq!(decode_bl(bytes, pc), target, "decode at pc=0x{pc:08x}");
         }
+    }
+
+    // Ground-truth encodings assembled with keystone (an independent assembler),
+    // so the decoders are checked against it, not against themselves. Each vector
+    // is annotated with the mnemonic + address it came from; regenerate with:
+    //   from keystone import Ks, KS_ARCH_ARM, KS_MODE_THUMB
+    //   Ks(KS_ARCH_ARM, KS_MODE_THUMB).asm("addw r0, pc, #0x10", 0x30000100)
+    #[test]
+    fn adr_w_add_and_sub() {
+        // addw r0, pc, #0x10  @ 0x30000100  (bytes 0f f2 10 00)
+        assert_eq!(adr_w_target(0xF20F, 0x0010, 0x3000_0100), Some(0x3000_0114));
+        // subw r3, pc, #0x24  @ 0x30000200  (bytes af f2 24 03)
+        assert_eq!(adr_w_target(0xF2AF, 0x0324, 0x3000_0200), Some(0x3000_01E0));
+        assert_eq!(adr_w_target(0x4800, 0, 0x3000_0100), None); // not ADR.W
+        assert_eq!(adr_w_target(0xF20F, 0x8000, 0x3000_0100), None); // bit15 set
+    }
+
+    #[test]
+    fn adr_t1_and_ldr_literals() {
+        // adr r0, #0x20          @ 0x30000100  (08 a0)
+        assert_eq!(adr_t1_target(0xA008, 0x3000_0100), Some(0x3000_0124));
+        // ldr r0, [pc, #0x40]    @ 0x30000100  (10 48)
+        assert_eq!(ldr_lit_t1_pool(0x4810, 0x3000_0100), Some(0x3000_0144));
+        // ldr.w r2, [pc, #0x100] @ 0x30000100  (df f8 00 21)
+        assert_eq!(
+            ldr_lit_t2_pool(0xF8DF, 0x2100, 0x3000_0100),
+            Some(0x3000_0204)
+        );
+        assert_eq!(adr_t1_target(0x4800, 0x3000_0100), None);
+        assert_eq!(ldr_lit_t1_pool(0xA000, 0x3000_0100), None);
+    }
+
+    #[test]
+    fn movw_movt_compose_a_32bit_address() {
+        // movw r1, #0x3456  (43 f2 56 41)  ;  movt r1, #0x3000  (c3 f2 00 01)
+        let (rd_lo, lo) = movw_parts(0xF243, 0x4156).unwrap();
+        let (rd_hi, hi) = movt_parts(0xF2C3, 0x0100).unwrap();
+        assert_eq!((rd_lo, lo), (1, 0x3456));
+        assert_eq!((rd_hi, hi), (1, 0x3000));
+        assert_eq!((hi << 16) | lo, 0x3000_3456);
+        assert_eq!(movw_parts(0xF2C3, 0x0100), None); // that's a MOVT, not MOVW
+        assert_eq!(movt_parts(0xF243, 0x4156), None); // that's a MOVW, not MOVT
     }
 
     #[test]

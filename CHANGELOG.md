@@ -92,11 +92,16 @@ gives you host tools to inspect it, talk to it over the network, and
 - `dump` — document the `ATSD`-over-HTTP memory-read attempt (see below).
 
 ### Reverse engineering
-- `scripts/recover_symbols.py` — recover function names from the firmware's own
+- `kl-patcher symbols` — recover function names from the firmware's own
   trace strings; names **142** functions on 1.0.3-222 (including
   `wifi_autoreconnect`, `reconnect_timer`, `ElgatoHTTPD`, the HTTP/OTA/pairing
   handlers and `IntFirmwareSignatureVerify`). The map is committed as
-  `scripts/symbols.json`.
+  `scripts/symbols.json`. Ported from the original `scripts/recover_symbols.py`
+  (now removed); `scripts/diff_symbols.sh` asserts the Rust output is
+  byte-identical to the committed golden `scripts/symbols.json` on the real
+  firmware (and, optionally, to a checked-out copy of the original Python) — a
+  strangler-fig / differential rewrite that reuses the Thumb decoders in
+  `kl-patcher`.
 - Confirmed live that `POST /elgato/uart` always answers `HTTP 200` with an empty
   body — AT output goes to the physical UART only, so there is **no memory
   read-back channel over HTTP** (`GET` → 404, an `Origin` header → 403). The body

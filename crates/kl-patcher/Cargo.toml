@@ -14,3 +14,4 @@ clap = { version = "4.5.23", features = ["derive"] }
 sha2 = "0.10.8"
 anyhow = "1.0.95"
 ed25519-dalek = "2.1.1"
+regex = "1.11.1"

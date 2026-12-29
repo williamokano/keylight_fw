@@ -117,7 +117,7 @@ cargo run -p kl-patcher -- signature Firmware_Key_Light.bin   # Ed25519 check vs
 python3 validate/emulate.py firmware-fix/target/thumbv7m-none-eabi/release/kl-firmware-fix-validate.bin
 
 # recover ~140 function names from the firmware's own trace strings
-python3 scripts/recover_symbols.py --firmware Firmware_Key_Light.bin --json scripts/symbols.json
+cargo run -p kl-patcher -- symbols --firmware Firmware_Key_Light.bin --json scripts/symbols.json
 
 # reproduce the bug & validate the fix on the REAL machine code (no hardware)
 ./emulator/run_case_study.sh firmware/Firmware_Key_Light.bin
