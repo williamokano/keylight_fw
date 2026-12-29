@@ -12,6 +12,20 @@ describe the feature and why it matters — not the merge commits.
 ## [Unreleased]
 
 ### Added
+- **Hardware access + on-device memory dump, no soldering.** A Raspberry Pi Pico
+  running `debugprobe` reads the Key Light's LOGUART (J8) and drives its AT
+  console. The `ATSD` command dumps memory to the UART, so `scripts/atsd_dump_uart.py`
+  (console, ~930 B/s) and `scripts/atsd_dump.py` (HTTP command channel) can pull
+  arbitrary regions — **including the on-die boot ROM** (`0x10100000`, ~320 KB),
+  which the firmware image does not contain and which was previously reachable only
+  over SWD. Full wiring, pinout (J8: RX/TX/GND), dual baud (38400 boot / 115200
+  app), the solderless connection method, and the confirmed live memory map are
+  documented in `docs/HARDWARE.md`; findings in `docs/REVERSING.md` §7–8. Dumps and
+  UART logs contain device secrets (SSID/PSK, MAC) and are kept out of the repo.
+- Whole-memory emulation (`emulator/rehost_full.py`), no-clip flash recovery
+  procedure (`docs/RECOVERY.md`), and the decompiled OTA validation chain + the
+  ROM-vs-firmware split (`docs/FLASHING.md`): the reconnect root cause is confirmed
+  in decompiled C, and the fix is validated running the real ROM/SRAM primitives.
 - `kl-tool` light control (no HomeKit pairing): `status`, `on`, `off`,
   `brightness <0–100>`, `temperature <143–344 mired>`, `identify`. Setters send a
   partial `PUT /elgato/lights` the firmware merges, and print the new state

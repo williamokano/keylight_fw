@@ -76,5 +76,12 @@ stub for `thumbv7m-none-eabi`, and runs the emulation validator (which needs no 
   Done: body is raw `NAME=args`; `ATSE=<addr>,<value>`, `ATSC` clears the OTA signature
   marker; the endpoint never returns AT output over HTTP (always `200`, empty body). See
   `docs/REVERSING.md` §7.
+- ~~Hardware UART access + memory dump.~~ Done: Pico `debugprobe` on J8 (pinout, baud, no-solder
+  wiring in `docs/HARDWARE.md`); `ATSD` reads memory to the physical UART; `scripts/atsd_dump_uart.py`
+  dumps over the console (~930 B/s). **Boot ROM is readable** at `0x10100000` and dumpable without SWD.
+- Disassemble the SDK finite reconnect-count loop (`RECONNECTION FAILURE`) in the **app image**
+  (rtw driver) — reached via dispatch/string tables, so no direct xrefs; the ROM dump confirms it
+  is **not** in the boot ROM (ROM = boot + RF/PHY/HAL only). See `docs/REVERSING.md` §8.
+- Find a flash read path (bootloader + config): not XIP-mapped at `0x98000000` at runtime → J7 `FW DOWNLOAD` or SWD.
 - Confirm how the SDRAM region is loaded at boot (that appended bytes map at `0x30088000`).
 - Bench-validate the bypass + OTA on real hardware before removing the flash guard.

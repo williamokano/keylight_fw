@@ -24,8 +24,8 @@ The HomeKit job loop (`FUN_300003ae`, SDRAM `0x30000000`) drives a reconnect tim
   does **not** re-arm.
 
 So a single drop schedules **one** reconnect attempt; if it fails (e.g. the AP is briefly
-unavailable), nothing retries, and the SDK's own auto-reconnect (in ROM) has already exhausted
-its finite count. Offline until power-cycle.
+unavailable during band-steering / a group-rekey), nothing retries, and the SDK's own
+auto-reconnect (in the app image's rtw driver) has already exhausted its finite count. Offline until power-cycle.
 
 The single bad instruction is the call at **`0x30000434`**: `bl 0x30000346` (bytes
 `ff f7 87 ff`) — "disable the timer after one attempt".
@@ -96,7 +96,7 @@ so our access never dropped). Three realistic scenarios, all with the same outco
 | wrong AP password / 4-way handshake failure (2.5 min) | self-recovered in ~15 s |
 
 The firmware's reconnect is **robust** for all of these — including auth failure, which we
-expected to hit the give-up path. The Realtek SDK auto-reconnect (in ROM) keeps retrying and
+expected to hit the give-up path. The Realtek SDK auto-reconnect (in the app image's rtw driver) keeps retrying and
 recovers; the app's one-shot path is never the deciding factor in these cases.
 
 **Honest course-correction:** the one-shot weakness we found in the app layer is real code,
