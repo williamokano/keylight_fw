@@ -32,7 +32,7 @@ marker to the new slot.
 
 **There is no separate content checksum.** The *only* content-integrity gate is the Ed25519
 signature. So nothing needs to be "recomputed" — either the signature is bypassed (OTA path) or
-not consulted at all (uartburn path). The header fields must stay valid either way.
+not consulted at all (a direct SWD flash write). The header fields must stay valid either way.
 
 ## Where the validation lives — and why that matters
 
@@ -72,18 +72,18 @@ UART** (HTTP always returns `200`, empty body — see `docs/HARDWARE.md` / `docs
 | `ATSC` | `_AT_SYSTEM_CLEAR_OTA_SIGNATURE_` (clears the OTA signature marker) |
 | `ATSR` | `_AT_SYSTEM_RECOVER_OTA_SIGNATURE_` |
 
-## Two ways to install the patched image
+## How to install the patched image: OTA (the practical path)
 
-| | **OTA** (HTTP firmware-update) | **uartburn** (raw flash write) |
-|---|---|---|
-| Ed25519 checked? | yes (runs `FUN_3004a1b0`) | **no** — writes flash directly, never runs the app handler |
-| Signature bypass needed? | **yes** (`ATSE` the verifier, one-time, volatile) | **no** |
-| Image format | `kl-patcher`'s OTA app image (Image2+Image3) | a **full-flash** image = dumped flash with Image2/Image3 replaced by the patched app |
-| Also the recovery writer? | no | **yes** (see `docs/RECOVERY.md`) |
+Ameba1 has **no UART download** (uartburn is not a thing here — confirmed: `reboot uartburn` just
+reboots, and the manual documents only SWD/JTAG programming). So the install path is **OTA over
+HTTP + the one-time RAM bypass**:
 
-Both require: no secure-boot eFuse (confirm `efuse_get`) and the `RTKWin` magic intact (the
-patcher preserves it). The uartburn path needs no bypass but more image prep; the OTA path takes
-the patched `.bin` directly but needs the one-time RAM bypass.
+- Ed25519 is checked (runs `FUN_3004a1b0`) → **bypass it** with `ATSE` (one-time, volatile).
+- Upload `kl-patcher`'s OTA app image (`Image2`+`Image3`) via `prepare`/`data`/`execute`.
+- Requires no secure-boot eFuse (confirm `efuse_get`) and the `RTKWin` magic intact (the patcher
+  preserves it). OTA writes the **inactive slot**, so the original image is kept (`docs/RECOVERY.md`).
+
+For a bricked/offline device the recovery writer is **SWD**, not uartburn — see `docs/RECOVERY.md`.
 
 ## Procedure — OTA path (bench, dry-run by default)
 
@@ -99,11 +99,11 @@ the patched `.bin` directly but needs the one-time RAM bypass.
 
 ## Rollback / recovery
 
-**Flashing the original back always passes validation** (it is correctly signed) — or via
-uartburn just write the untouched full-flash **dump** back. Prove the recovery path
-**non-destructively first** (enter uartburn → dump + verify → identity write-back) per
-`docs/RECOVERY.md` before any risky write. The ROM download mode is immutable silicon, so a bad
-flash is recoverable, not fatal — provided recovery was proven first.
+If the light still boots and is reachable: **OTA the original back**
+(`firmware/Firmware_Key_Light.bin` is correctly signed, so it passes with no bypass). If it won't
+boot: the original image is **still in the other OTA slot** — recovery is restoring the boot marker
+(a power-cycle may auto-revert; otherwise a small SWD write), per `docs/RECOVERY.md`. No clip needed
+in the normal case.
 
 ## Honest uncertainties (remaining)
 

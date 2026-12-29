@@ -1,43 +1,64 @@
-# Recovery & no-clip flash backup/restore (before any hardware flash)
+# Flash, restore & recovery — the actual method (EXPERIMENTAL)
 
-**Goal:** prove — *non-destructively, before writing anything* — that we can dump the full flash
-and write it back, so a bad firmware flash is recoverable. No SOIC-8 clip required; the clip is
-only a last resort if *both* on-chip methods below fail on your unit.
+> Untested end-to-end on hardware. Brick risk. Only on your own light. Read this whole file
+> before flashing anything.
 
-> **Status: EXPERIMENTAL, not yet run on this unit.** Every destructive step is gated behind a
-> non-destructive proof. Do not flash the patch until the recovery path is proven (see the gate).
+This is how we flash the custom firmware **and** get back to the original. The headline: for the
+normal case **no clip and no SWD are needed** — it's all over the network (OTA). SWD is only the
+safety net for the unlikely "it won't boot" case.
 
-## Why this is safe by construction
-`FW DOWNLOAD`/uartburn runs from the **mask ROM**, which executes at power-on *before* the
-bootloader is loaded from flash. A corrupted flash therefore cannot remove it. So if we confirm
-we can enter it and read/write flash *once*, that capability remains after any bad flash. The
-only unrecoverable case is uartburn being unreachable — which is exactly why entry is the first
-gate, and why we refuse to flash if it fails.
+## Key fact that shapes everything
+The RTL8195A (Ameba1) is programmed over **CMSIS-DAP (SWD) / JTAG, not UART.** The official
+RTL8195AM user manual documents only CMSIS-DAP / J-Link programming; the UART is **debug/log
+only** (`UART_LOG 38400`). We confirmed it on the device: the console `reboot uartburn` just
+**reboots normally** (it is not an Ameba1 feature), and the `J7 "FW DOWNLOAD"` header is **not** a
+uartburn data path. So **ignore uartburn here** — recovery, if ever needed, is **SWD**.
 
-## Prerequisites
-- Pico `debugprobe` wired to the light (see `docs/HARDWARE.md`): J8 for UART; J6 (DEBUG) for SWD.
-- Host tools: `openocd`, Python 3 + `pyserial`. (`ltchiptool` does **not** support Ameba1/RTL8195A
-  — it targets AmebaZ/RTL8710B — so it is not used here.)
-- The known-good reference: `firmware/Firmware_Key_Light.bin` (the *OTA app image*, not a full-flash
-  image — see the note under "restore").
+## Tier 1 — Flash and restore over the network (no hardware)
+This is the normal path; see `docs/FLASHING.md` for the exact commands.
 
-## Confidence summary
-| Step | Method | Confidence |
-|---|---|---|
-| Dump flash | **SWD + OpenOCD** (`dump_image 0x98000000`) | **confirmed** on `rtl8195a.cpu` in the wild |
-| Dump flash | uartburn + a UART flash tool | plausible; exact Ameba1 tool to be verified |
-| Enter uartburn | ground LOGUART-Tx + reboot, or `reboot uartburn` | **confirmed** (ROM-level, works on a blank chip) |
-| Restore flash | uartburn **write** | its purpose; exact tool to be verified |
-| Restore flash | SWD write | possible but slow/limited (no stock flash driver) |
+- **Flash the custom image:** `ATSE=3004A1B0,47702000` (bypass the verifier — executes over HTTP
+  *or* the UART console; it's a RAM write) → OTA `prepare`/`data`/`execute` with the patched `.bin`
+  (`kl-tool flash`). The patched image fails the Ed25519 check, which is why the bypass is needed;
+  it passes the header-field check and keeps the `RTKWin` magic, so it boots (no secure boot — see
+  below; no content checksum — the signature is the only integrity gate).
+- **Restore the original:** OTA `prepare`/`data`/`execute` with `firmware/Firmware_Key_Light.bin`.
+  The original is **correctly signed**, so it passes validation with **no bypass**. Clean rollback.
 
-## Path A — SWD + OpenOCD (primary for the DUMP)
-Confirmed in the wild: OpenOCD over the Pico's CMSIS-DAP identifies the target as `rtl8195a.cpu`
-and can `dump_image` from the flash XIP base `0x98000000`.
+Both require the light to **boot and be reachable on the network**. Since restoring the original
+always validates, the only way to lose network access is if the *custom* image fails to boot.
 
-1. **Wire SWD (J6 / DEBUG):** Pico `GP2`→`SWCLK`, `GP3`↔`SWDIO`, `GND`↔`GND`. The J6 pinout is not
-   yet mapped on this board — find `GND` by continuity and identify SWCLK/SWDIO by probing (or a
-   known DK-9169 pinout) before connecting.
-2. **Config** (`rtl8195a.cfg`, already in `docs/HARDWARE.md`):
+**Before you flash, confirm the one thing that could stop a custom image from booting:** run the
+console command **`efuse_get`** and check there is no secure-boot bit set. Evidence says Ameba1
+has no ROM-enforced secure boot (it's a newer-generation feature), but confirm it — if it *were*
+set, unsigned code would not run and you'd need the key.
+
+## The original is never overwritten — OTA is dual-slot
+Confirmed by decompiling `dxOTA_Init`/`dxOTA_WriteWithVerify`/`dxOTA_SetBootAddress`: there are
+**two app slots** (one at `~0xb000`, one at `0xfb000`), selected by an 8-byte **`81958711`** marker
+in the slot header (same scheme as the Key Light Mini). An OTA **writes the new image to the
+*inactive* slot** and, on `execute`, writes `81958711` to that slot's header (`+8`) and sets the old
+slot's marker to **`01958711`** (`8→0`). So after flashing the patch, **the original image is still
+intact in the other slot** — "won't boot" is a *marker* problem, not a lost image.
+
+Recovery is therefore about restoring the boot marker, in order of effort:
+
+1. **Auto-revert (maybe free):** the `01958711`/`81958711` pair looks like an active/fallback marker
+   scheme; the bootloader may fall back to the `01958711` slot when the `81958711` one fails to
+   boot — i.e. a **power-cycle could recover on its own**. Plausible from the scheme, but confirming
+   it needs the bootloader `Image1` (in flash, not dumped). Try a couple of power-cycles first.
+2. **Restore the marker via SWD (one sector):** rewrite the original slot's header so its marker is
+   `81958711` again (exactly what `dxOTA_SetBootAddress` does). That's a **single 4 KB sector**, not
+   the whole 4 MB image — far more tractable via SWD than a full re-flash, and the image is already
+   present. See Tier 2.
+
+## Tier 2 — SWD recovery (no clip)
+If power-cycling doesn't auto-revert and HTTP is gone, use SWD via the Pico (CMSIS-DAP) on the
+**J6 DEBUG** header — to restore the boot marker (small) or, worst case, re-write a full image.
+
+1. **Wire SWD (J6):** Pico `GP2`→`SWCLK`, `GP3`↔`SWDIO`, `GND`↔`GND`. The J6 pinout isn't mapped
+   yet — find `GND` by continuity, identify SWCLK/SWDIO by probing (or a DK-9169 JTAG pinout).
+2. **`rtl8195a.cfg`** (generic Cortex-M; also in `docs/HARDWARE.md`):
    ```
    source [find interface/cmsis-dap.cfg]
    transport select swd
@@ -46,66 +67,29 @@ and can `dump_image` from the flash XIP base `0x98000000`.
    dap create chip.dap -chain-position chip.cpu
    target create chip.cpu cortex_m -dap chip.dap
    ```
-3. **Dump (read-only — zero risk):**
-   ```
-   openocd -f rtl8195a.cfg
-   # in: telnet localhost 4444
-   reset halt
-   mdw 0x98000000 4                 ; MUST show non-zero flash data, not 0x00000000.
-   dump_image flash_backup.bin 0x98000000 0x400000   ; full 4 MB
-   ```
-   > If `mdw 0x98000000` reads zeros even right after `reset halt`, the XIP window is not mapped
-   > at that point — stop and use Path B for the dump instead; do not proceed to any write.
-4. Verify the dump (below) before trusting it.
+3. **Read / diagnose (confirmed in the wild):** `reset halt`; `mdw 0x98000000 4` (must be non-zero);
+   `dump_image flash_backup.bin 0x98000000 0x400000`. OpenOCD identifies the target as
+   `rtl8195a.cpu` and dumps the flash XIP region — this is the proven part.
+4. **Write / restore:** OpenOCD has **no stock RTL8195A flash driver**, so you write by **calling
+   the device's own flash routine through the debugger**: halt, set `r0..r2` to
+   (dest, src-in-RAM, len), set `pc` to the ROM/SDK flash-program routine (**`RtlFlashProgram`** —
+   a developer hit it as a GDB breakpoint; the ROM holds the erase/program code, `Erase Flash
+   Start/End`, `Initial Spi Flash Controller`), resume to a breakpoint, repeat. Advanced, but
+   no-clip. (Alternatively, write a small OpenOCD flash-loader that drives the SPIC from a RAM
+   working area.)
 
-## Path B — uartburn over UART (primary for the RESTORE)
-This is the recovery writer. Restore needs a *full-flash* image written back, which SWD can't do
-easily (no stock flash driver), so uartburn write is the real restore path.
+## Tier 3 — SOIC-8 clip (ultimate fallback)
+If SWD write can't be made to work, a SOIC-8 clip on the `MX25L3233F` + the Pico (serprog/flashrom)
+reads and writes the flash chip directly, bypassing the SoC entirely. Needs ordering a clip.
 
-1. **Enter download mode** (any one; all ROM-level):
-   - Console command (easiest, if the shell accepts it): send `reboot uartburn` on J8.
-   - Tie the **LOGUART Tx** pin to GND, power-cycle, then release.
-   - Hardware: hold `UART_DOWNLOAD`, press/release `CHIP_EN`, release `UART_DOWNLOAD` (if buttons exist).
-2. **Tool:** identify the RTL8195A/Ameba1-capable UART flash tool. **Not** `wuwbobo2021/rtltool`
-   (that is RTL8762C) and **not** `ltchiptool` (AmebaZ). Candidates to verify: the classic
-   RTL8710/RTL8195A `rtltool` (`rf`/`wf` subcommands), or Realtek's official **Ameba Image Tool**.
-   Confirm it lists RTL8195A and supports **read-back**, and confirm the **download-mode baud**
-   (uartburn often runs faster than the 115200 console) and **which header** carries it (likely
-   LOGUART/J8; J7 may be the dedicated one).
-3. **Commands (to verify with `-h` on the chosen tool — do NOT assume):**
-   ```
-   # dump (read-only):   <tool> -p /dev/ttyACM1 rf 0 0x400000 flash_backup.bin
-   # restore (write):    <tool> -p /dev/ttyACM1 wf 0 flash_backup.bin
-   ```
+## Recommended order (safe testing)
+1. `efuse_get` → confirm no secure boot. *(no hardware; console)*
+2. **Optional but wise:** wire SWD (J6) and **dump a full-flash backup** (`0x98000000`, 4 MB) — this
+   is read-only/zero-risk and gives you both the bootloader/config *and* a restore image + a
+   diagnosis path if the custom image misbehaves.
+3. **Flash the custom image over OTA** (Tier 1) and test.
+4. **If bad but still reachable:** OTA the original back (Tier 1). **If unreachable:** SWD-restore
+   the backup from step 2 (Tier 2), or clip (Tier 3).
 
-## Verify a dump before trusting it
-```
-python3 - <<'PY'
-d=open("flash_backup.bin","rb").read()
-if not d: raise SystemExit("empty dump — read failed, do NOT proceed")
-print("size", len(d), "nonzero%", round(100*sum(1 for b in d if b)/len(d)))
-print("head", d[:16].hex())
-PY
-```
-A good 4 MB dump is mostly non-zero with recognizable structure (image headers, the RTKWin
-signature, printable config strings). An all-zero or all-0xFF dump means the read did not work —
-**do not proceed.**
-
-## The go/no-go gate (run IN THIS ORDER, before flashing the patch)
-1. **Enter uartburn** → proves the recovery mode is reachable. *(non-destructive)*
-2. **Dump the full flash** (Path A or B) and verify it. *(read-only)* — this is also the
-   bootloader + config dump we otherwise wanted a clip for.
-3. **Write the identical dump back** via uartburn. *(net change = 0; if it fails mid-way, re-enter
-   uartburn — immutable ROM — and retry the same backup.)* This proves the restore path.
-
-**Only if 1-3 all pass** do we flash the patch (via the OTA bypass, `docs/FLASHING.md`). A bad
-patch is then recoverable: re-enter uartburn, `wf` the backup.
-
-**If any of 1-3 fails** → **stop. Flash nothing.** Try the other path's reader; if neither can
-read *and* write flash, the SOIC-8 clip becomes required before any flashing is attempted.
-
-## Note on the reference image
-`firmware/Firmware_Key_Light.bin` is the **OTA app image** (app slot only), *not* a full-flash
-image — it does not contain the bootloader or this device's config/calibration. So it is **not**
-a valid uartburn restore image. The valid restore image is the **full-flash dump from step 2**.
-That is why the dump must succeed *before* any risky write: it is the only correct backup.
+Net: flashing and the normal restore are **network-only**; the SWD backup is cheap insurance; the
+clip is a last resort you almost certainly won't need.
