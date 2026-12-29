@@ -56,8 +56,10 @@ disconnected (the appended `reconnect_followup` stub replacing the disable call)
 
 ## Reverse-engineering status
 
-Reproducible with the committed Ghidra scripts + `scripts/symbols.json` (142 trace-recovered
-names):
+Reproducible with the committed Ghidra scripts + `scripts/symbols.json`. Two figures, two methods:
+`scripts/recover_symbols.py` recovers **142** names purely from the firmware's own trace strings;
+the broader RE pass (`recon_deep.java` + `export_re` + `symbols.json`) names **272** in the SDRAM
+app region. The table below uses the latter.
 
 | Region | Functions | Named | How |
 |---|---|---|---|

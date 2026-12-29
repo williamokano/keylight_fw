@@ -67,7 +67,9 @@ else { arm_timer(timer, now(), 5000); }           // still down: retry in 5s
 
 `wifi_connected()` is `netif = *(u32*)0x300010ac; netif != 0 && *(u32*)(netif+4) != 0` — a
 non-zero DHCP IPv4 address. (Found via the trivial accessor `FUN_3001394a(netif) = netif+4`
-and `FUN_30000fbc`, which treats an all-zero IP as "AUTOIP".)
+and `FUN_30000fbc`, which treats an all-zero IP as "AUTOIP".) This netif layout is **recovered
+statically and validated only against a synthetic netif in emulation — not yet confirmed on real
+silicon**; if the offset is wrong on the device, the fix would mis-decide the link state.
 
 ## Validating the fix in emulation (same harness, patched image)
 

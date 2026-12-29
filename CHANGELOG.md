@@ -84,7 +84,8 @@ gives you host tools to inspect it, talk to it over the network, and
   can live in a container on an always-on host.
 - `disconnect` — force a Wi-Fi drop (`ATWD`) and watch whether the light recovers.
 - `provision` — switch the light to another Wi-Fi network the way the setup page
-  does (AES-128-CBC, key derived from accessory-info). Proven in-place on hardware.
+  does (AES-128-CBC, key derived from accessory-info; the key derivation is verified by a
+  unit test). A configured light may accept it in place or require setup/AP mode.
 - `bypass` / `flash` — the experimental signature-bypass and OTA path, dry-run by
   default, with the flashing guard intact. The `bypass` command uses the
   hardware-proven `ATSE=<addr>,<value>` form.

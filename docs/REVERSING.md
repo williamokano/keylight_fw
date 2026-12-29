@@ -57,7 +57,9 @@ Link-state signal for the fix: the app keeps the lwip netif pointer in the globa
      `FUN_300424ea` writes each chunk — its "verify" is a flash write-back check, not a checksum).
   3. **Ed25519** — `FUN_3004a1b0(digest,0x40,slot2_pubkey,signature)` @ `0x3004a1b0` (`0`=valid).
      Entry `f0 b5 1f 46` (LE `0x461fb5f0`, confirmed live via `ATSD`).
-- **No separate content checksum** — the only content-integrity gate is the Ed25519 signature.
+- **No *additional* content checksum in the dumped OTA path** — the only content-integrity gate
+  there is the Ed25519 signature. (The boot-time `Image1` check is in the undumped bootloader;
+  believed a magic/marker check, so "no checksum anywhere" can't be fully proven from the dumps.)
 - **It lives in writable firmware** (handler + Ed25519 in SDRAM `Image3`; SHA-512 primitives in
   SRAM `Image2`), *not* the ROM — which is why the runtime bypass works. Boot-time has no Ed25519:
   the ROM validates `Image1`, and `Image1` gates `Image2` by the `RTKWin` magic.
@@ -86,7 +88,9 @@ regions (SRAM `0x10006000`, SDRAM `0x30000000`) straight from the `.bin`.
     python3 scripts/recover_symbols.py --firmware firmware/Firmware_Key_Light.bin \
         --json scripts/symbols.json
 
-This recovers **142 functions** on 1.0.3-222, including `ElgatoHTTPD`, the HTTP/OTA/pairing
+This recovers **142 functions** on 1.0.3-222 from trace strings alone (the broader RE pass —
+`recon_deep.java` + `symbols.json` — names 272; see `docs/EMULATION.md`), including `ElgatoHTTPD`,
+the HTTP/OTA/pairing
 handlers, `IntFirmwareSignatureVerify`, and the Wi-Fi driver's `wifi_autoreconnect` /
 `reconnect_timer`. A recovered name is a *label*, not a spec — read the function before
 trusting it. Technique ported from schlarpc/elgato-key-light-mini-firmware-re

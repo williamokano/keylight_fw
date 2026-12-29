@@ -66,7 +66,7 @@ We redirect that call (`bl` at `0x30000434`) to our code, which decides:
 
 ```rust
 if wifi_connected() { disable(timer); }            // original: it recovered
-else { arm_timer(timer, now(), 3000); }            // fix: try again in 3s
+else { arm_timer(timer, now(), 5000); }            // fix: try again in 5s
 ```
 
 Two patcher strategies:
@@ -79,6 +79,8 @@ Two patcher strategies:
   state straight from the lwip netif (`*(*0x300010ac + 4)`, the IPv4 address — non-zero once
   associated and DHCP-done), re-arms while down, and disables once connected. The patcher
   checks the stub carries the `KLFX` marker so a stale/empty stub can't be shipped.
+  (The netif offset/semantics were recovered statically in Ghidra and validated only against a
+  synthetic netif in emulation — not yet confirmed on real silicon.)
 
 ## Dependencies
 
@@ -177,7 +179,7 @@ are in [`docs/HARDWARE.md`](docs/HARDWARE.md) (SWD on J6 turned out unresponsive
 
 | piece | status |
 |---|---|
-| detect + patch + verify | ✅ works, tested on the real firmware |
+| detect + patch + verify | ✅ works, tested against the real firmware image (file-level, not on the device) |
 | the fix (detour + link-state gate) | ✅ complete — reads the lwip netif IP, no placeholder |
 | emulation validation | ✅ proves both branches against the real stub |
 | reproduce bug + validate fix on real code | ✅ `emulator/` re-hosts the real firmware |

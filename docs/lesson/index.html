@@ -207,7 +207,7 @@
         <div class="cap">code cave · your code</div>
         <div class="asm-col">
           <div class="asm" data-c="0">if (still_disconnected())</div>
-          <div class="asm" data-c="1">    arm_timer(r5, now(), 3000);     <span class="a">; try again in 3s</span></div>
+          <div class="asm" data-c="1">    arm_timer(r5, now(), 5000);     <span class="a">; try again in 5s</span></div>
           <div class="asm" data-c="2">else disable(r5);                   <span class="a">; reconnected → original behavior</span></div>
           <div class="asm" data-c="3">jump back to 0x30000438</div>
         </div>
@@ -266,7 +266,7 @@
       <li><b>Redo the signature — the real barrier.</b> Elgato signs with <code>Ed25519(SHA-512(header+payload))</code> using <b>their</b> private key. You only have the public one: verify, not forge.</li>
     </ol>
 
-    <div class="note warn"><b>The signature can't be "matched".</b> You don't forge Ed25519. What you do is <b>neutralize whoever verifies it</b>: the check runs from writable RAM, and a <code>POST /elgato/uart</code> (an unauthenticated endpoint) does a memory <em>poke</em> that makes verification "return OK". Demonstrated publicly on this chip family.</div>
+    <div class="note warn"><b>The signature can't be "matched".</b> You don't forge Ed25519. What you do is <b>neutralize whoever verifies it</b>: the check runs from writable RAM, and a <code>POST /elgato/uart</code> (an unauthenticated endpoint) does a memory <em>poke</em> that makes verification "return OK". On this unit the poke itself is confirmed on the bench (the write lands); using it to flash a patched image end-to-end is still <b>untested</b>.</div>
 
     <div class="kgrid">
       <div class="kcard"><div class="big">+1</div><div class="cap">Thumb bit: functions are called with the <b>odd</b> address (bit 0 = Thumb mode).</div></div>
@@ -292,7 +292,7 @@ const <span class="acc">CLOCK</span>:     extern "C" fn() -> u32            = un
 #[no_mangle]
 pub extern "C" fn <span class="good">reconnect_followup</span>(timer: *mut u32) {
     if connected() { <span class="bad">DISABLE</span>(timer); }            <span class="dim">// original: stop</span>
-    else { <span class="good">ARM_TIMER</span>(timer, CLOCK(), 3000); }   <span class="dim">// fix: retry in 3s</span>
+    else { <span class="good">ARM_TIMER</span>(timer, CLOCK(), 5000); }   <span class="dim">// fix: retry in 5s</span>
 }</pre>
     <p>The extreme of this idea is rewriting the <em>whole</em> firmware — like the <b>key-right</b> project, which swaps the Realtek chip for an ESP32-C3 running open Rust firmware. Not a hook: a full redo.</p>
   </div>
@@ -325,7 +325,7 @@ pub extern "C" fn <span class="good">reconnect_followup</span>(timer: *mut u32) 
 #[no_mangle]
 pub extern "C" fn <span class="good">reconnect_followup</span>(timer: u32) {
     if <span class="acc">wifi_connected</span>() { <span class="bad">disable</span>(timer); }          <span class="dim">// back up: original behavior</span>
-    else { <span class="good">arm_timer</span>(timer, clock(), 3000); }  <span class="dim">// down: try again in 3s</span>
+    else { <span class="good">arm_timer</span>(timer, clock(), 5000); }  <span class="dim">// down: try again in 5s</span>
 }</pre>
     <div class="stage" style="margin-top:4px">
       <div class="asm-col">
@@ -334,7 +334,7 @@ pub extern "C" fn <span class="good">reconnect_followup</span>(timer: u32) {
       <div class="stepcap" id="blcap">The call points at "disable". Click to redirect it to our code.</div>
     </div>
     <div class="controls"><button class="btn primary" id="blbtn">Redirect the call ▸</button></div>
-    <div class="note good">No cave, no jump-back: 4 bytes change (the <code>BL</code> target) and the image gains ~16 bytes at the end (the stub). The rest of the firmware doesn't notice.</div>
+    <div class="note good">No cave, no jump-back: 4 bytes change (the <code>BL</code> target) and the image gains ~72 bytes at the end (the stub). The rest of the firmware doesn't notice.</div>
     <script>(function(){var b=document.getElementById('blbtn'),t=document.getElementById('bltxt'),c=document.getElementById('blcmt'),cap=document.getElementById('blcap'),on=false;b.addEventListener('click',function(){on=!on;if(on){t.textContent='bl 0x30088000';t.style.color='var(--good)';c.textContent='; → our reconnect_followup';cap.innerHTML='<b>Redirected.</b> Now the same call enters our Rust code, which re-arms the timer while the light is down.';b.textContent='↩ Revert';}else{t.textContent='bl 0x30000346';t.style.color='';c.textContent='; disable (the bug)';cap.textContent='The call points at "disable". Click to redirect it to our code.';b.textContent='Redirect the call ▸';}});})();</script>
   </div>
 </section>
@@ -370,7 +370,7 @@ pub extern "C" fn <span class="good">reconnect_followup</span>(timer: u32) {
       <div class="decode-out" id="pokeout"><span class="muted">Original entry: <code>push {...}</code>. We swap it for "always return 0".</span></div>
     </div>
     <div class="note warn">Recovery if it bricks is a <b>SOIC-8 clip</b> on the flash chip (SWD on J6 is unresponsive on this unit; the physical UART is console-only). The bypass itself is <b>HTTP</b>. And the poke is volatile: it's gone on the next boot — so the OTA flash must happen in the same session.</div>
-    <script>(function(){var b=document.getElementById('pokebtn'),box=document.getElementById('vbytes'),out=document.getElementById('pokeout');b.addEventListener('click',function(){var nv=['00','20','70','47'];[].forEach.call(box.children,function(el,i){el.classList.add('on');el.firstChild.textContent=nv[i];});out.innerHTML='<span class="pill">ATSE=3004A1B0[47702000]</span><span class="arrow"> ⟶ </span><span class="pill" style="border-color:var(--good);color:var(--good)">movs r0,#0; bx lr</span><div style="margin-top:10px;font-family:var(--body)" class="muted">The verifier now <b>returns 0 (valid)</b> for any image. The OTA accepts ours.</div>';b.disabled=true;});})();</script>
+    <script>(function(){var b=document.getElementById('pokebtn'),box=document.getElementById('vbytes'),out=document.getElementById('pokeout');b.addEventListener('click',function(){var nv=['00','20','70','47'];[].forEach.call(box.children,function(el,i){el.classList.add('on');el.firstChild.textContent=nv[i];});out.innerHTML='<span class="pill">ATSE=3004A1B0[47702000]</span><span class="arrow"> ⟶ </span><span class="pill" style="border-color:var(--good);color:var(--good)">movs r0,#0; bx lr</span><div style="margin-top:10px;font-family:var(--body)" class="muted">The verifier now <b>returns 0 (valid)</b>. The poke is confirmed on the bench; flashing a patched image end-to-end through it is still untested on this unit.</div>';b.disabled=true;});})();</script>
   </div>
 </section>
 
