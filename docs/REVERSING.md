@@ -75,18 +75,23 @@ Link-state signal for the fix: the app keeps the lwip netif pointer in the globa
   disassemble and emulate.
 - Pointer-consensus base recovery technique: see the project history.
 
-## 6. Symbol recovery (`scripts/recover_symbols.py`)
+## 6. Symbol recovery (`kl-patcher symbols`)
 
 The firmware traces with `TRACE("[%s: %s:%d:%s] …", __func__, …)`, so most functions carry
 their own name as a C string and load its address in the function body — here almost always
-with `addw rd, pc, #imm` (also `adr`, a literal-pool `ldr`, or a `movw`/`movt` pair). The
-script finds every name-like string, finds the instruction that loads its address, attributes
+with `addw rd, pc, #imm` (also `adr`, a literal-pool `ldr`, or a `movw`/`movt` pair). The tool
+finds every name-like string, finds the instruction that loads its address, attributes
 it to the containing function (nearest preceding Thumb prologue), and names a function when
 **exactly one** distinct name is loaded inside it. It needs no Ghidra; it splits the two code
 regions (SRAM `0x10006000`, SDRAM `0x30000000`) straight from the `.bin`.
 
-    python3 scripts/recover_symbols.py --firmware firmware/Firmware_Key_Light.bin \
+    cargo run -p kl-patcher -- symbols --firmware firmware/Firmware_Key_Light.bin \
         --json scripts/symbols.json
+
+This was ported from the original `scripts/recover_symbols.py` (now removed). `scripts/diff_symbols.sh`
+asserts the Rust output is byte-identical to the committed golden `scripts/symbols.json` on the real
+firmware — and, if you pass a checked-out copy of the Python as a second argument, against that too
+(strangler-fig / differential port).
 
 This recovers **142 functions** on 1.0.3-222 from trace strings alone (the broader RE pass —
 `recon_deep.java` + `symbols.json` — names 272; see `docs/EMULATION.md`), including `ElgatoHTTPD`,

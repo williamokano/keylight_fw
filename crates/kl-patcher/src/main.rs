@@ -5,6 +5,7 @@
 //! exact 1.0.3-222 build (board 53), validated by SHA-256.
 
 mod elgato;
+mod symbols;
 mod thumb;
 
 use anyhow::{bail, Context, Result};
@@ -45,6 +46,23 @@ enum Cmd {
     Verify { original: PathBuf, patched: PathBuf },
     /// Verify the Ed25519 signature of a .bin against Elgato's public slot-2 key.
     Signature { bin: PathBuf },
+    /// Recover function names from the firmware's own trace strings.
+    Symbols {
+        /// The whole Firmware_Key_Light.bin; both code regions are derived from
+        /// its RTKWin header (board 53).
+        #[arg(long, value_name = "FILE")]
+        firmware: Option<PathBuf>,
+        /// A code region explicitly, e.g. `file.bin:0x30000000` (repeatable).
+        #[arg(long, value_name = "FILE:BASE")]
+        region: Vec<String>,
+        /// Write the name map here (JSON; byte-identical to the former
+        /// recover_symbols.py output — see scripts/diff_symbols.sh).
+        #[arg(long)]
+        json: Option<PathBuf>,
+        /// Max bytes to scan back for a prologue (decimal or 0x-hex).
+        #[arg(long, default_value = "0x1000", value_parser = parse_u32_auto)]
+        limit: u32,
+    },
 }
 
 #[derive(Copy, Clone, ValueEnum)]
@@ -68,7 +86,89 @@ fn main() -> Result<()> {
         } => cmd_patch(&bin, &out, strategy, stub.as_deref(), force),
         Cmd::Verify { original, patched } => cmd_verify(&original, &patched),
         Cmd::Signature { bin } => cmd_signature(&bin),
+        Cmd::Symbols {
+            firmware,
+            region,
+            json,
+            limit,
+        } => cmd_symbols(firmware.as_deref(), &region, json.as_deref(), limit),
     }
+}
+
+fn parse_u32_auto(s: &str) -> Result<u32, String> {
+    let r = if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        u32::from_str_radix(hex, 16)
+    } else {
+        s.parse::<u32>()
+    };
+    r.map_err(|e| format!("invalid number {s:?}: {e}"))
+}
+
+fn cmd_symbols(
+    firmware: Option<&std::path::Path>,
+    region_specs: &[String],
+    json: Option<&std::path::Path>,
+    limit: u32,
+) -> Result<()> {
+    let mut regions: Vec<(u32, Vec<u8>)> = Vec::new();
+    if let Some(fw) = firmware {
+        let data = std::fs::read(fw).with_context(|| format!("reading {}", fw.display()))?;
+        regions.extend(symbols::regions_from_firmware(&data)?);
+    }
+    for spec in region_specs {
+        let (path, base) = spec
+            .rsplit_once(':')
+            .with_context(|| format!("region must be FILE:BASE, got {spec:?}"))?;
+        let base = parse_u32_auto(base).map_err(anyhow::Error::msg)?;
+        let data = std::fs::read(path).with_context(|| format!("reading {path}"))?;
+        regions.push((base, data));
+    }
+    if regions.is_empty() {
+        bail!("give --firmware or at least one --region");
+    }
+
+    for (base, data) in &regions {
+        let end = *base as u64 + data.len() as u64;
+        if end > u32::MAX as u64 + 1 {
+            bail!(
+                "region at {:#010x} ({} bytes) runs past the 32-bit address space; \
+                 the load address is implausible (corrupt image or bad --region base)",
+                base,
+                data.len()
+            );
+        }
+        println!(
+            "[+] region {:#010x}..{:#010x} ({} bytes)",
+            base,
+            end,
+            data.len()
+        );
+    }
+
+    let sym = symbols::recover(regions, limit);
+    println!("[+] {} candidate name strings", sym.candidate_names);
+    println!("[+] {} name-loading sites", sym.sites);
+    println!(
+        "[+] {} functions named uniquely, {} ambiguous",
+        sym.resolved.len(),
+        sym.ambiguous.len()
+    );
+    for (e, n) in &sym.resolved {
+        println!("    {e:#010x}  {n}");
+    }
+    if !sym.ambiguous.is_empty() {
+        println!("  -- ambiguous (multiple names in one function) --");
+        for (e, names) in &sym.ambiguous {
+            println!("    {e:#010x}  {}", names.join(", "));
+        }
+    }
+
+    if let Some(path) = json {
+        std::fs::write(path, symbols::to_json(&sym))
+            .with_context(|| format!("writing {}", path.display()))?;
+        println!("[+] wrote {}", path.display());
+    }
+    Ok(())
 }
 
 fn cmd_signature(path: &std::path::Path) -> Result<()> {
@@ -447,5 +547,21 @@ mod patch_tests {
     #[test]
     fn patch_bytes_rejects_short_image() {
         assert!(patch_bytes(&[0u8; 10], Strategy::NopDisable, None).is_err());
+    }
+
+    #[test]
+    fn parse_u32_auto_accepts_hex_and_decimal() {
+        assert_eq!(parse_u32_auto("0x30000000"), Ok(0x3000_0000));
+        assert_eq!(parse_u32_auto("0X1000"), Ok(0x1000));
+        assert_eq!(parse_u32_auto("4096"), Ok(4096));
+        assert_eq!(parse_u32_auto("0"), Ok(0));
+    }
+
+    #[test]
+    fn parse_u32_auto_rejects_garbage_and_overflow() {
+        assert!(parse_u32_auto("nope").is_err());
+        assert!(parse_u32_auto("0xZZ").is_err());
+        assert!(parse_u32_auto("0x100000000").is_err()); // > u32::MAX
+        assert!(parse_u32_auto("").is_err());
     }
 }
