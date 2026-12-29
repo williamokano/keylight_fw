@@ -109,9 +109,10 @@ the reference image.
 
 ## Why this matters for the diagnosis
 
-Forced disconnects (AP off/on, wrong password) all **self-recover** on this firmware, so the
-field bug is a rarer, specific condition. The UART capture is how we finally *see* it: whether
+Forced disconnects (AP off/on, wrong password) all **self-recover** on this firmware, yet the
+field bug still happens on an ordinary WPA2-AES 2.4 GHz network — so it is a rarer, intermittent
+condition with no network-side workaround. The UART capture is how we finally *see* it: whether
 the firmware prints `RECONNECTION FAILURE` (a logic give-up our patch addresses) or goes silent
 (a driver hang that needs a different fix). The SWD dump is how we read the ROM code that makes
-that decision. Neither is required to run the light on the IoT mitigation — they're for nailing
-the root cause.
+that decision. Neither is required to use the light day-to-day — they're for nailing the root
+cause.
