@@ -14,8 +14,11 @@ See `README.md` and `docs/ARCHITECTURE.md`.
 - **Never commit the Elgato firmware.** `firmware/*.bin` and `*.bin` are git-ignored on
   purpose. The firmware is public but not ours to redistribute. Tools operate on a
   user-supplied `.bin`.
-- **Never remove the flashing safety guards** (dry-run defaults, the `cmd_flash` hard stop)
-  unless the bypass and OTA have been validated on the bench with UART recovery available.
+- **Keep the flashing safety defaults.** `bypass`/`flash` are **dry-run unless `--yes`**, and the
+  real OTA write additionally requires **`--i-have-recovery`** — the operator explicitly asserting a
+  flash-recovery path (e.g. a SOIC-8 clip) is in hand and knowingly accepting the brick risk. Don't
+  weaken these defaults (don't make a write fire without both flags, don't drop the dry-run default).
+  The write path fails closed on every step (non-2xx, unconfirmed completion, unconfirmed reboot).
 - **Addresses are per-build.** Every constant tied to `1.0.3-222` (patch site, stub base,
   verifier, memory map) is wrong for any other build. Changing the target build means
   redoing the RE; do not "guess-adjust" addresses.

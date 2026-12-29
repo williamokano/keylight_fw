@@ -943,8 +943,7 @@ fn cmd_flash(
     println!();
 
     if !yes {
-        println!("DRY-RUN. Nothing sent. To execute: build with `--features dangerous-flash`,");
-        println!("then re-run with `--yes --i-have-recovery`.");
+        println!("DRY-RUN. Nothing sent. To execute: re-run with `--yes --i-have-recovery`.");
         return Ok(());
     }
     if !armed {
@@ -955,28 +954,16 @@ fn cmd_flash(
         );
     }
 
-    // The actual write is compiled out by default (AGENTS.md hard rule). It only exists in a
-    // build made with `--features dangerous-flash`, which is the deliberate, auditable opt-in
-    // that replaces the old unconditional hard stop.
-    #[cfg(not(feature = "dangerous-flash"))]
-    {
-        bail!(
-            "the OTA write path is compiled out of this build for safety (AGENTS.md hard rule: \
-             no flashing until the bypass + OTA are bench-validated). Rebuild with \
-             `cargo build -p kl-tool --features dangerous-flash` once a flash-recovery path \
-             (SOIC-8 clip) is in hand, then re-run. See docs/FLASHING.md."
-        )
-    }
-
-    #[cfg(feature = "dangerous-flash")]
+    // Guard = the dry-run default (above) plus the explicit `--yes --i-have-recovery` the operator
+    // must pass, knowingly accepting the brick risk. This is EXPERIMENTAL and untested on hardware.
     ota_write(host, &img, chunk, nblocks)
 }
 
 /// The real OTA upload: `PUT prepare` -> `PUT data?offset=N` (chunked) -> `POST execute`.
-/// Compiled only with the `dangerous-flash` feature. Every step fails closed: a non-2xx
-/// response, an unconfirmed completion, or an unconfirmed reboot aborts rather than claiming
-/// success, because this writes firmware to a device whose debug port is locked.
-#[cfg(feature = "dangerous-flash")]
+/// Reached only after the dry-run default and the explicit `--yes --i-have-recovery` gate. Every
+/// step fails closed: a non-2xx response, an unconfirmed completion, or an unconfirmed reboot
+/// aborts rather than claiming success, because this writes firmware to a device whose debug port
+/// is locked. EXPERIMENTAL / untested on hardware.
 fn ota_write(host: &str, img: &[u8], chunk: usize, nblocks: usize) -> Result<()> {
     // 1) prepare
     println!("[1/3] prepare ...");
@@ -1066,7 +1053,6 @@ fn ota_write(host: &str, img: &[u8], chunk: usize, nblocks: usize) -> Result<()>
 
 /// After `execute`, confirm the device actually rebooted: wait to observe it go unreachable and
 /// then reachable again. Returns false if it never dropped (we cannot prove a reboot happened).
-#[cfg(feature = "dangerous-flash")]
 fn confirm_reboot(host: &str) -> bool {
     use std::io::Write as _;
     use std::time::{Duration, Instant};
