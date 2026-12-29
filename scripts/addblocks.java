@@ -15,8 +15,13 @@ public class addblocks extends GhidraScript {
     }
   }
   public void run() throws Exception {
-    addblk("ROM",  0x10100000L, "/home/william/keylight-dumps/rom.bin");
-    addblk("SRAM", 0x10006000L, "/home/william/keylight-dumps/sram.bin");
+    // dumps dir: first script arg, else $KL_DUMPS, else ~/keylight-dumps
+    String[] a = getScriptArgs();
+    String base = a.length > 0 ? a[0]
+        : System.getenv().getOrDefault("KL_DUMPS",
+            System.getProperty("user.home") + "/keylight-dumps");
+    addblk("ROM",  0x10100000L, base + "/rom.bin");
+    addblk("SRAM", 0x10006000L, base + "/sram.bin");
     Options opt = currentProgram.getOptions("Analyzers");
     try { opt.setBoolean("ARM Aggressive Instruction Finder", true); } catch (Exception e) {}
     println("blocks added; aggressive finder ON");

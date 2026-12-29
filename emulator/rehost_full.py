@@ -45,8 +45,7 @@ FN_ARM = 0x30000380       # reconnect timer: arm
 BL_SITE = 0x30000434      # the decision call site (disable on orig, followup stub on patched)
 STUB_BASE = 0x30088000    # appended fix stub (patched image)
 NETIF_GLOBAL = 0x300010AC
-MEMSET = 0x1000C764       # real thunk -> real memset (executed, not stubbed)
-CLOCK = 0x10014D2C        # hardware ms-clock (modeled)
+CLOCK = 0x10014D2C        # hardware ms-clock (modeled); real memset @0x1000C764 runs unstubbed
 
 FAKE_NETIF = SCRATCH + 0x1000
 TIMER = SCRATCH + 0x2000
@@ -87,6 +86,9 @@ class Light:
             sdram = open(sdram_image, "rb").read()[SDRAM_FILE_OFF:]
         else:
             sdram = open(os.path.join(dumps_dir, "sdram.bin"), "rb").read()
+        assert len(rom) <= ROM_SZ, f"rom.bin ({len(rom)}) exceeds ROM region ({ROM_SZ})"
+        assert len(sram) <= SRAM_SZ - 0x6000, f"sram.bin ({len(sram)}) exceeds SRAM region"
+        assert len(sdram) <= SDRAM_SZ, f"sdram image ({len(sdram)}) exceeds SDRAM region ({SDRAM_SZ})"
         uc.mem_write(ROM_BASE, rom)
         uc.mem_write(0x00000000, rom)  # ROM alias at 0
         uc.mem_write(SRAM_BASE + 0x6000, sram)
@@ -153,9 +155,12 @@ def main():
     ap.add_argument("--patched", default="out/keylight-patched.bin")
     args = ap.parse_args()
 
-    for f in ("rom.bin", "sram.bin"):
+    for f in ("rom.bin", "sram.bin", "sdram.bin"):
         if not os.path.exists(os.path.join(args.dumps_dir, f)):
             sys.exit(f"missing {f} in {args.dumps_dir} — dump your device first (docs/HARDWARE.md)")
+    for img in (args.orig, args.patched):
+        if not os.path.exists(img):
+            sys.exit(f"missing image {img} — build it first (see build.sh)")
 
     probe = Light(args.dumps_dir)
     sig = bytes(probe.uc.mem_read(0x10006004, 4))

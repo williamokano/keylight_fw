@@ -82,7 +82,8 @@ easily (no stock flash driver), so uartburn write is the real restore path.
 ```
 python3 - <<'PY'
 d=open("flash_backup.bin","rb").read()
-print("size", len(d), "nonzero%%", round(100*sum(1 for b in d if b)/len(d)))
+if not d: raise SystemExit("empty dump — read failed, do NOT proceed")
+print("size", len(d), "nonzero%", round(100*sum(1 for b in d if b)/len(d)))
 print("head", d[:16].hex())
 PY
 ```
