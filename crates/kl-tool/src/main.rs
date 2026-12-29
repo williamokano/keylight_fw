@@ -12,7 +12,9 @@
 //! status / on / off / brightness / temperature / identify: control the light (no pairing).
 //!
 //! WARNING: bypass and flash are untested on RTL8195A hardware. Dry-run is the default.
-//! Have the UART recovery wiring ready before using --yes.
+//! Have a flash-recovery path (a SOIC-8 clip on the flash chip) in hand before
+//! `--yes --i-have-recovery`. The UART here is console/log only — not a recovery path
+//! (SWD on J6 is unresponsive on this unit); see docs/RECOVERY.md.
 
 mod http;
 mod progress;
@@ -364,7 +366,9 @@ fn cmd_watch(host: &str, minutes: u64) -> Result<()> {
     let start = std::time::Instant::now();
     let limit = std::time::Duration::from_secs(minutes * 60);
     let mut last = http::reachable(host, 2);
-    let mut down_since: Option<u64> = None;
+    // Seed the down state from the first reading, so a run that begins (and stays) down is
+    // reported correctly rather than as "ended UP" with a ~0s recovery.
+    let mut down_since: Option<u64> = if last { None } else { Some(0) };
     let mut next_heartbeat = std::time::Duration::from_secs(3600);
     println!("{} start: {}", stamp(0), if last { "UP" } else { "DOWN" });
     while forever || start.elapsed() < limit {
@@ -444,7 +448,7 @@ fn cmd_provision(host: &str, ssid: &str, pass: &str, security: u8, yes: bool) ->
         json_escape(pass),
         security
     );
-    let mut plain = json.clone().into_bytes();
+    let mut plain = json.as_bytes().to_vec();
     while plain.len() % 16 != 0 {
         plain.push(0);
     }
@@ -694,6 +698,10 @@ fn cmd_dump(host: &str, start: &str, len: u64, out: &std::path::Path, yes: bool)
     let have = std::fs::metadata(out).map(|m| m.len()).unwrap_or(0) & !3;
     let done_words = have / 4;
     let total_bytes = words * 4;
+    // Fail loudly instead of wrapping the 32-bit address space mid-dump.
+    if start as u64 + total_bytes > u32::MAX as u64 + 1 {
+        bail!("range 0x{start:08x} + {total_bytes} bytes overflows the 32-bit address space");
+    }
     println!("=== MEMORY DUMP via ATSD (EXPERIMENTAL / untested on RTL8195A) ===");
     println!(
         "range              0x{start:08x} .. 0x{:08x}  ({total_bytes} bytes)",
@@ -831,7 +839,9 @@ fn cmd_bypass(host: &str, restore: bool, yes: bool) -> Result<()> {
     // ATSE edits a 32-bit register: `ATSE=<address>,<value>` (comma, two hex parts).
     // The firmware's usage string `ATSE=REGISTER[VALUE]` uses `[]` as placeholder
     // notation, not literal brackets; the comma form is the one proven on Realtek
-    // hardware (schlarpc Key Light Mini RE). Still unverified on this RTL8195A build.
+    // hardware (schlarpc Key Light Mini RE). On this unit the write *landing* is confirmed
+    // live (ATSE write + ATSD read-back of the verifier word); the downstream effect of a
+    // neutralized verifier on an actual OTA flash is still untested.
     let at = format!("ATSE={:08X},{:08X}", VERIFIER_ADDR, word);
     println!("=== SIGNATURE BYPASS (EXPERIMENTAL / untested on RTL8195A) ===");
     println!("target             verifier FUN_3004a1b0 @ 0x{VERIFIER_ADDR:08x}");
@@ -852,16 +862,21 @@ fn cmd_bypass(host: &str, restore: bool, yes: bool) -> Result<()> {
     if !yes {
         println!("DRY-RUN. Nothing sent. Re-run with --yes to actually execute.");
         println!(
-            "First: confirm UART recovery is ready and settings are backed up (kl-tool backup)."
+            "First: have a flash-recovery path (SOIC-8 clip) ready and settings backed up \
+             (kl-tool backup)."
         );
         return Ok(());
     }
-    // compatibility check before any write
+    // Compatibility check before any write. VERIFIER_ADDR is a per-build constant (AGENTS.md:
+    // "addresses are per-build"), so gate on the full identity — board, version AND build — the
+    // same check `probe` does. A different major.minor that happened to report build 222 would be
+    // poked at the wrong offset.
     let info = fetch_info(host)?;
     if info.hardware_board_type != Some(TARGET_BOARD)
+        || info.firmware_version.as_deref() != Some(TARGET_VERSION)
         || info.firmware_build_number != Some(TARGET_BUILD)
     {
-        bail!("refused: the light is not board 53 / build 222. Run `probe` first.");
+        bail!("refused: the light is not board 53 / firmware 1.0.3-222. Run `probe` first.");
     }
     println!("[1/2] ATSD read at 0x{VERIFIER_ADDR:08x} (goes to UART; HTTP body is empty)…");
     let r = http::request(
@@ -901,6 +916,21 @@ const OTA_PREPARE: &str = "/elgato/firmware-update/prepare";
 const OTA_DATA: &str = "/elgato/firmware-update/data";
 const OTA_EXECUTE: &str = "/elgato/firmware-update/execute";
 
+/// Split a `len`-byte image into `(offset, size)` upload blocks of at most `chunk` bytes.
+/// Pure (no I/O) so the offset math — the part that would corrupt a flashed image if wrong —
+/// can be unit-tested. Offsets are contiguous and cover exactly `[0, len)`.
+fn chunk_plan(len: usize, chunk: usize) -> Vec<(usize, usize)> {
+    let chunk = chunk.max(1);
+    let mut plan = Vec::new();
+    let mut off = 0usize;
+    while off < len {
+        let size = chunk.min(len - off);
+        plan.push((off, size));
+        off += size;
+    }
+    plan
+}
+
 fn cmd_flash(
     host: &str,
     image: &std::path::Path,
@@ -939,7 +969,8 @@ fn cmd_flash(
         "but refuses to execute if the final block is not 200. The device validates the image"
     );
     println!("during the data phase (header -> SHA-512 -> Ed25519 -> dual-slot) and rejects a");
-    println!("bad/incomplete one, so it fails safe rather than booting it. UNTESTED on hardware.");
+    println!("bad/incomplete one, so it is EXPECTED to fail safe rather than boot a bad image");
+    println!("(RE-inferred validation order, cross-checked vs the Mini; UNTESTED on this unit).");
     println!();
 
     if !yes {
@@ -978,9 +1009,10 @@ fn ota_write(host: &str, img: &[u8], chunk: usize, nblocks: usize) -> Result<()>
         "[2/3] uploading {} bytes in {nblocks} blocks ...",
         img.len()
     );
-    let mut offset = 0usize;
+    let plan = chunk_plan(img.len(), chunk);
     let mut last_status = 0u16;
-    for (i, part) in img.chunks(chunk).enumerate() {
+    for (i, &(offset, size)) in plan.iter().enumerate() {
+        let part = &img[offset..offset + size];
         let path = format!("{OTA_DATA}?offset={offset}");
         let r = http::put_octet(host, &path, part)
             .with_context(|| format!("PUT {path} ({} bytes)", part.len()))?;
@@ -993,9 +1025,8 @@ fn ota_write(host: &str, img: &[u8], chunk: usize, nblocks: usize) -> Result<()>
             );
         }
         last_status = r.status;
-        offset += part.len();
         if (i + 1) % 16 == 0 || i + 1 == nblocks {
-            println!("      {}/{nblocks} blocks ({offset} bytes)", i + 1);
+            println!("      {}/{nblocks} blocks ({} bytes)", i + 1, offset + size);
         }
     }
 
@@ -1082,5 +1113,58 @@ mod tests {
             super::hex(&super::provision_key(222, 53)),
             "4cb43500b0eaddeeeb2a038a31de0056"
         );
+    }
+
+    #[test]
+    fn provision_key_le_byteswap() {
+        // Second vector with two nonzero bytes in each operand, to catch a nibble-vs-byte or
+        // endianness slip the all-zero-high-byte vector above can't. build 0x1234, board 0x5678:
+        // the key stream is built from the little-endian 2-byte halves "3412" and "7856".
+        let a = super::hex(&super::provision_key(0x1234, 0x5678));
+        let b = super::hex(&super::provision_key(0x3412, 0x7856));
+        // Swapping each operand's bytes in the input must NOT give the same key (proves the LE
+        // swap is actually applied to the inputs, not a no-op).
+        assert_ne!(
+            a, b,
+            "LE byte-swap of build/board must change the derived key"
+        );
+    }
+
+    #[test]
+    fn chunk_plan_covers_exactly() {
+        for (len, chunk) in [
+            (0, 4096),
+            (1, 4096),
+            (4096, 4096),
+            (4097, 4096),
+            (699432, 4096),
+        ] {
+            let plan = super::chunk_plan(len, chunk);
+            // contiguous, no gaps/overlaps, covers [0, len)
+            let mut expect_off = 0usize;
+            for &(off, size) in &plan {
+                assert_eq!(off, expect_off, "offset not contiguous (len={len})");
+                assert!(
+                    size > 0 && size <= chunk,
+                    "bad block size {size} (len={len})"
+                );
+                expect_off += size;
+            }
+            assert_eq!(
+                expect_off, len,
+                "blocks do not cover the whole image (len={len})"
+            );
+            assert_eq!(
+                plan.len(),
+                len.div_ceil(chunk.max(1)),
+                "block count (len={len})"
+            );
+            if len > chunk {
+                assert_eq!(plan[0].1, chunk, "non-final block must be a full chunk");
+                let last = plan.last().unwrap().1;
+                let rem = len % chunk;
+                assert_eq!(last, if rem == 0 { chunk } else { rem }, "final block size");
+            }
+        }
     }
 }

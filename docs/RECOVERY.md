@@ -23,8 +23,10 @@ This is the normal path; see `docs/FLASHING.md` for the exact commands.
 - **Flash the custom image:** `ATSE=3004A1B0,47702000` (bypass the verifier — executes over HTTP
   *or* the UART console; it's a RAM write) → OTA `prepare`/`data`/`execute` with the patched `.bin`
   (`kl-tool flash`). The patched image fails the Ed25519 check, which is why the bypass is needed;
-  it passes the header-field check and keeps the `RTKWin` magic, so it boots (no secure boot — see
-  below; no content checksum — the signature is the only integrity gate).
+  it passes the header-field check and keeps the `RTKWin` magic, so it **should** boot *if* Ameba1
+  has no ROM-enforced secure boot (believed, not verified — see below). **Whether the bootloader
+  accepts an unsigned Image2/Image3 at boot is the real brick risk and is untested** — watch the
+  first boot on UART with recovery ready.
 - **Restore the original:** OTA `prepare`/`data`/`execute` with `firmware/Firmware_Key_Light.bin`.
   The original is **correctly signed**, so it passes validation with **no bypass**. Clean rollback.
 
@@ -37,13 +39,15 @@ back directly: `efuse_get` is an internal symbol, **not** an app-console command
 answers `unknown command`), so we rely on that evidence plus the clip backup as the net. If secure
 boot *were* set, unsigned code would not run and you'd need the key.
 
-## The original is never overwritten — OTA is dual-slot
-Confirmed by decompiling `dxOTA_Init`/`dxOTA_WriteWithVerify`/`dxOTA_SetBootAddress`: there are
-**two app slots** (one at `~0xb000`, one at `0xfb000`), selected by an 8-byte **`81958711`** marker
-in the slot header (same scheme as the Key Light Mini). An OTA **writes the new image to the
-*inactive* slot** and, on `execute`, writes `81958711` to that slot's header (`+8`) and sets the old
-slot's marker to **`01958711`** (`8→0`). So after flashing the patch, **the original image is still
-intact in the other slot** — "won't boot" is a *marker* problem, not a lost image.
+## The original should be preserved — OTA appears to be dual-slot (RE-inferred)
+**Inferred from decompiling** `dxOTA_Init`/`dxOTA_WriteWithVerify`/`dxOTA_SetBootAddress` (not yet
+exercised on hardware — no OTA has run on this unit): there appear to be **two app slots** (one at
+`~0xb000`, one at `0xfb000`), selected by an 8-byte **`81958711`** marker in the slot header (the
+same scheme the external Key Light Mini RE documents). An OTA seems to **write the new image to the
+*inactive* slot** and, on `execute`, write `81958711` to that slot's header (`+8`) and set the old
+slot's marker to **`01958711`** (`8→0`). **If that inference holds**, the original image stays intact
+in the other slot and "won't boot" is a *marker* problem, not a lost image. Treat this as the
+expected behavior, not a proven guarantee, until a bench OTA confirms it.
 
 Recovery is therefore about restoring the boot marker, in order of effort:
 
@@ -75,8 +79,10 @@ Because SWD is closed, the recovery path is a **SOIC-8 clip on the flash chip** 
 3.3 V, 4 MB, 150mil SOP-8) driven by a **CH341A** (easy reads) or the **Pico as a serprog
 programmer** (3.3 V-safe writes), via `flashrom`. This bypasses the SoC entirely.
 
-1. **Dump first (zero-risk read):** clip on with the light **powered off**, `flashrom` read the full
-   4 MB. **This dump is your real backup and your guaranteed restore image.**
+1. **Dump first (the reads are the low-risk part):** clip on with the light **powered off**,
+   `flashrom` read the full 4 MB. This dump is your backup and restore image. (Note: the clip path
+   itself is **not yet exercised** — do this read first precisely to prove reachability and the body
+   width before you rely on it for recovery.)
 2. **Restore if the custom image won't boot:** write the stock dump back (full image), or just
    rewrite the slot-header sector to flip the boot marker to the original slot.
 3. **Caveats:** confirm the chip is reachable (not under a shield you can't lift) and its body width
@@ -86,8 +92,9 @@ programmer** (3.3 V-safe writes), via `flashrom`. This bypasses the SoC entirely
 
 ## Recommended order (safe testing)
 1. Accept the secure-boot evidence (no readable `efuse_get`; Ameba1 has no ROM-enforced secure boot).
-2. **Dump a full-flash backup with the clip** (`flashrom` read, light powered off) — zero-risk, and
-   gives you both the bootloader/config *and* a guaranteed restore image.
+2. **Dump a full-flash backup with the clip** (`flashrom` read, light powered off) — the read is the
+   low-risk part, and gives you both the bootloader/config *and* a restore image. (Also proves the
+   clip reaches the chip — the clip path isn't exercised yet.)
 3. **Flash the custom image over OTA** (Tier 1) and test, watching the UART console.
 4. **If bad but still reachable:** OTA the original back (Tier 1). **If unreachable:** power-cycle a
    couple of times (the marker may auto-revert); if still dead, **restore with the clip** (Tier 2) —

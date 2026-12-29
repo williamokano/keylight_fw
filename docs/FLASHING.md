@@ -30,9 +30,12 @@ The `PUT /elgato/firmware-update/data` handler (`FUN_3002830c`) runs, in order:
 `execute` (`FUN_30028508`) then calls `dxOTA_SetBootAddress` (`FUN_30042618`) to move the boot
 marker to the new slot.
 
-**There is no separate content checksum.** The *only* content-integrity gate is the Ed25519
-signature. So nothing needs to be "recomputed" — either the signature is bypassed (OTA path) or
-not consulted at all (a direct SWD flash write). The header fields must stay valid either way.
+**No *additional* content checksum in the dumped OTA path** — the only content-integrity gate there
+is the Ed25519 signature (so nothing needs "recomputing": the signature is either bypassed on the
+OTA path or not consulted on a direct flash write). This is a negative claim from the dumped code;
+the separate **boot-time `Image1`→`Image2/3` check lives in the undumped bootloader** and is
+*believed* to be a magic/marker check (`RTKWin`), not a checksum. The header fields must stay valid
+either way.
 
 ## Where the validation lives — and why that matters
 
@@ -68,10 +71,10 @@ UART** (HTTP always returns `200`, empty body — see `docs/HARDWARE.md` / `docs
 
 | command | effect |
 |---|---|
-| `ATSD=<hex-addr>` | **read** memory — prints **4 words (16 bytes)** to LOGUART |
-| `ATSE=<hex-addr>,<hex-value>` | **write** 32 bits (comma, two parts) ← the poke |
-| `ATSC` | `_AT_SYSTEM_CLEAR_OTA_SIGNATURE_` (clears the OTA signature marker) |
-| `ATSR` | `_AT_SYSTEM_RECOVER_OTA_SIGNATURE_` |
+| `ATSD=<hex-addr>` | **read** memory — prints **4 words (16 bytes)** to LOGUART (confirmed live) |
+| `ATSE=<hex-addr>,<hex-value>` | **write** 32 bits (comma, two parts) ← the poke (write confirmed live) |
+| `ATSC` | `_AT_SYSTEM_CLEAR_OTA_SIGNATURE_` — clears the OTA signature marker *(effect inferred from the symbol name; not exercised)* |
+| `ATSR` | `_AT_SYSTEM_RECOVER_OTA_SIGNATURE_` *(effect inferred from the symbol name; not exercised)* |
 
 ## How to install the patched image: OTA (the practical path)
 
@@ -111,10 +114,12 @@ pending on-device confirmation) and are **expected** to return **202** ("chunk a
 wanted") per chunk and **200** when done. The client accepts any **2xx** but **refuses to execute if
 the final block is not 200**. **400** = the image was rejected (size/header/signature) → fails safe,
 the original slot keeps booting. A request carrying an `Origin` header is refused **403** (our
-minimal client sends none). Image validation happens during the **data** phase (header → SHA-512 →
-Ed25519 → dual-slot); `execute` only commits (flips the boot marker) and reboots, so a
-malformed/incomplete upload cannot boot. This path is **untested on hardware** — validate on the
-bench with recovery ready.
+minimal client sends none). Image validation is RE-inferred to happen during the **data** phase
+(header → SHA-512 → Ed25519 → dual-slot), with `execute` only committing (flipping the boot marker)
+and rebooting — so a malformed/incomplete upload *should* fail safe rather than boot. **That
+fail-safe conclusion is inferred, not a proven guarantee** (and whether the bootloader then accepts
+an *unsigned* image at boot is a separate, untested question). This path is **untested on hardware**
+— validate on the bench with recovery ready.
 
 ## Rollback / recovery
 

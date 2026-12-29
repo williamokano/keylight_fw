@@ -66,6 +66,8 @@ unsafe fn call_arm_timer(addr: u32, timer: u32, start: u32, interval: u32) {
 
 /// True when the interface has a non-zero IPv4 address (associated + DHCP done).
 /// Reading the netif directly avoids any SDK call ABI; null-guarded against early boot.
+/// NOTE: the netif pointer global and the `+4` IP offset were recovered statically (Ghidra) and
+/// validated only against a synthetic netif in emulation — not yet confirmed on real silicon.
 #[inline(always)]
 unsafe fn wifi_connected() -> bool {
     let netif = read32(NETIF_PTR_GLOBAL);

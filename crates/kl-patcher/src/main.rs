@@ -137,6 +137,61 @@ fn cmd_inspect(path: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
+/// Pure byte transform: produce the patched image from `bin`. No file I/O, no identity checks
+/// (callers do `inspect`/`--force`/KLFX/site-orig checks) — so the byte math that decides where the
+/// stub lands (hence its runtime address) can be unit-tested for exactness.
+fn patch_bytes(bin: &[u8], strategy: Strategy, stub: Option<&[u8]>) -> Result<Vec<u8>> {
+    let site = HEADER_SIZE + Target::PATCH_SITE_PAYLOAD_OFF;
+    bin.get(site..site + 4)
+        .context("file too short at the patch site")?;
+    let mut out = bin.to_vec();
+    match strategy {
+        Strategy::NopDisable => {
+            out[site..site + 2].copy_from_slice(&thumb::NOP16);
+            out[site + 2..site + 4].copy_from_slice(&thumb::NOP16);
+        }
+        Strategy::Detour => {
+            let stub = stub.context("stub bytes are required for the detour strategy")?;
+            if stub.is_empty() {
+                bail!("empty stub");
+            }
+            // where the stub must sit (payload offset) so it lands at STUB_BASE
+            let stub_payload_off =
+                Target::SDRAM_PAYLOAD_OFF + (Target::STUB_BASE - Target::SDRAM_BASE) as usize;
+            let stub_full_off = HEADER_SIZE + stub_payload_off;
+            if out.len() > stub_full_off {
+                bail!("image larger than the reserved stub offset — unexpected layout");
+            }
+            out.resize(stub_full_off, 0x00); // pad up to the stub offset
+            out.extend_from_slice(stub);
+            let bl = thumb::encode_bl(Target::PATCH_SITE_ADDR, Target::STUB_BASE)?;
+            out[site..site + 4].copy_from_slice(&bl);
+            let new_payload_size = (out.len() - HEADER_SIZE) as u32;
+            out[54..58].copy_from_slice(&new_payload_size.to_le_bytes());
+        }
+    }
+    Ok(out)
+}
+
+/// Maximal runs of differing bytes within the common length, as `(start, end)` half-open ranges.
+fn diff_ranges(a: &[u8], b: &[u8]) -> Vec<(usize, usize)> {
+    let common = a.len().min(b.len());
+    let mut ranges = Vec::new();
+    let mut i = 0;
+    while i < common {
+        if a[i] != b[i] {
+            let start = i;
+            while i < common && a[i] != b[i] {
+                i += 1;
+            }
+            ranges.push((start, i));
+        } else {
+            i += 1;
+        }
+    }
+    ranges
+}
+
 fn cmd_patch(
     path: &std::path::Path,
     out: &std::path::Path,
@@ -162,16 +217,45 @@ fn cmd_patch(
         );
     }
 
-    let mut out_bin = bin.clone();
+    // Load the stub for the detour strategy (with the KLFX sanity-marker check).
+    let stub_bytes = match strategy {
+        Strategy::Detour => {
+            let stub_path = stub.context("--stub is required for the detour strategy")?;
+            let b = std::fs::read(stub_path)
+                .with_context(|| format!("reading stub {}", stub_path.display()))?;
+            if b.is_empty() {
+                bail!("empty stub");
+            }
+            if !b.windows(4).any(|w| w == b"KLFX") && !force {
+                bail!(
+                    "stub is missing the KLFX marker — rebuild it with \
+                     `cd firmware-fix && cargo build --release` and objcopy to stub.bin"
+                );
+            }
+            Some(b)
+        }
+        Strategy::NopDisable => None,
+    };
+
+    let out_bin = patch_bytes(&bin, strategy, stub_bytes.as_deref())?;
+
     let report = match strategy {
         Strategy::NopDisable => {
-            out_bin[site..site + 2].copy_from_slice(&thumb::NOP16);
-            out_bin[site + 2..site + 4].copy_from_slice(&thumb::NOP16);
+            // The output must match the known-good checksum exactly; a mismatch means the input
+            // or a constant drifted. Refuse (not just warn) unless --force.
             let got = sha256_hex(&out_bin);
-            let gate = if got == Target::EXPECTED_NOP_DISABLE_SHA256 {
+            let matches = got == Target::EXPECTED_NOP_DISABLE_SHA256;
+            if !matches && !force {
+                bail!(
+                    "nop-disable output checksum {got} does not match the expected {} — refusing \
+                     (regression or wrong input). Pass --force to override.",
+                    Target::EXPECTED_NOP_DISABLE_SHA256
+                );
+            }
+            let gate = if matches {
                 "[OK] matches the expected checksum"
             } else {
-                "[!] does NOT match the expected checksum (regression?)"
+                "[!] does NOT match the expected checksum (forced)"
             };
             format!(
                 "nop-disable strategy: 4 bytes at 0x{site:x} (bl disable) -> nop; nop.\n\
@@ -181,38 +265,11 @@ fn cmd_patch(
             )
         }
         Strategy::Detour => {
-            let stub_path = stub.context("--stub is required for the detour strategy")?;
-            let stub_bytes = std::fs::read(stub_path)
-                .with_context(|| format!("reading stub {}", stub_path.display()))?;
-            if stub_bytes.is_empty() {
-                bail!("empty stub");
-            }
-            if !stub_bytes.windows(4).any(|w| w == b"KLFX") && !force {
-                bail!(
-                    "stub is missing the KLFX marker — rebuild it with \
-                     `cd firmware-fix && cargo build --release` and objcopy to stub.bin"
-                );
-            }
-            // where the stub must sit (payload offset) so it lands at STUB_BASE
-            let stub_payload_off =
-                Target::SDRAM_PAYLOAD_OFF + (Target::STUB_BASE - Target::SDRAM_BASE) as usize;
-            let stub_full_off = HEADER_SIZE + stub_payload_off;
-            // extend: pad up to the stub offset, then the stub
-            if out_bin.len() > stub_full_off {
-                bail!("image larger than the reserved stub offset — unexpected layout");
-            }
-            out_bin.resize(stub_full_off, 0x00);
-            out_bin.extend_from_slice(&stub_bytes);
-            // redirect the call to the stub
-            let bl = thumb::encode_bl(Target::PATCH_SITE_ADDR, Target::STUB_BASE)?;
-            out_bin[site..site + 4].copy_from_slice(&bl);
-            // fix payload_size in the header
             let new_payload_size = (out_bin.len() - HEADER_SIZE) as u32;
-            out_bin[54..58].copy_from_slice(&new_payload_size.to_le_bytes());
             format!(
-                "detour strategy: {}-byte stub appended at 0x{stub_full_off:x} (addr 0x{:08x}).\n\
+                "detour strategy: {}-byte stub appended (stub addr 0x{:08x}).\n\
                  BL at 0x{:08x} redirected to the stub. payload_size updated to {}.",
-                stub_bytes.len(),
+                stub_bytes.as_deref().map_or(0, <[u8]>::len),
                 Target::STUB_BASE,
                 Target::PATCH_SITE_ADDR,
                 new_payload_size
@@ -235,40 +292,34 @@ fn cmd_verify(orig_p: &std::path::Path, patched_p: &std::path::Path) -> Result<(
     let patched = std::fs::read(patched_p)?;
     let site = HEADER_SIZE + Target::PATCH_SITE_PAYLOAD_OFF;
 
-    // byte-by-byte differences within the common length
-    let common = orig.len().min(patched.len());
-    let mut diff_ranges: Vec<(usize, usize)> = vec![];
-    let mut i = 0;
-    while i < common {
-        if orig[i] != patched[i] {
-            let start = i;
-            while i < common && orig[i] != patched[i] {
-                i += 1;
-            }
-            diff_ranges.push((start, i));
-        } else {
-            i += 1;
-        }
-    }
+    let ranges = diff_ranges(&orig, &patched);
     println!("original size      {}", orig.len());
     println!("patched size       {}", patched.len());
     println!(
         "bytes appended     {}",
         patched.len().saturating_sub(orig.len())
     );
+    // A change is expected only inside the patch-site word (site..site+4) or the header
+    // payload_size field (54..58). Anything else means the patch touched bytes it should not have.
+    let is_expected = |a: usize, b: usize| (a >= site && b <= site + 4) || (a >= 54 && b <= 58);
     println!("changed ranges (within the common length):");
-    for (a, b) in &diff_ranges {
-        let tag = if *a == site && *b == site + 4 {
+    let mut unexpected = Vec::new();
+    for &(a, b) in &ranges {
+        let tag = if a == site && b == site + 4 {
             "  <- PATCH SITE (bl)"
-        } else if *a == 54 && *b <= 58 {
+        } else if a == 54 && b <= 58 {
             "  <- payload_size in the header"
         } else {
-            ""
+            "  <- UNEXPECTED"
         };
         println!("  0x{a:06x}..0x{b:06x} ({} B){tag}", b - a);
+        if !is_expected(a, b) {
+            unexpected.push((a, b));
+        }
     }
 
     // decode what ended up at the patch site
+    let mut wrong_target = false;
     if patched.len() >= site + 4 {
         let bytes = [
             patched[site],
@@ -290,10 +341,27 @@ fn cmd_verify(orig_p: &std::path::Path, patched_p: &std::path::Path) -> Result<(
             println!("patch site         bl 0x{tgt:08x} (detour strategy)");
             if tgt != Target::STUB_BASE {
                 println!("  [!] target != STUB_BASE (0x{:08x})", Target::STUB_BASE);
+                wrong_target = true;
             }
         }
     }
     println!("sha256 (patched)   {}", sha256_hex(&patched));
+
+    // Enforce the invariant rather than merely printing it.
+    if !unexpected.is_empty() {
+        bail!(
+            "verify FAILED: {} unexpected changed range(s) outside the patch site / payload_size: \
+             {unexpected:x?}",
+            unexpected.len()
+        );
+    }
+    if wrong_target {
+        bail!(
+            "verify FAILED: the patch-site BL does not target STUB_BASE (0x{:08x})",
+            Target::STUB_BASE
+        );
+    }
+    println!("[OK] only the intended bytes changed.");
     Ok(())
 }
 
@@ -302,5 +370,82 @@ fn yesno(b: bool) -> &'static str {
         "[OK]"
     } else {
         "[x]"
+    }
+}
+
+#[cfg(test)]
+mod patch_tests {
+    use super::*;
+
+    fn site() -> usize {
+        HEADER_SIZE + Target::PATCH_SITE_PAYLOAD_OFF
+    }
+    fn stub_full_off() -> usize {
+        HEADER_SIZE + Target::SDRAM_PAYLOAD_OFF + (Target::STUB_BASE - Target::SDRAM_BASE) as usize
+    }
+    /// Minimal synthetic image: zeros, with the real original BL bytes at the patch site and a
+    /// nonzero payload_size field (so a later payload_size rewrite is detectable in all 4 bytes).
+    fn synthetic(len: usize) -> Vec<u8> {
+        let mut v = vec![0u8; len];
+        let s = site();
+        v[s..s + 4].copy_from_slice(&Target::PATCH_SITE_ORIG);
+        v[54..58].copy_from_slice(&[0xFF, 0xFF, 0xFF, 0xFF]);
+        v
+    }
+
+    #[test]
+    fn diff_ranges_basic() {
+        assert_eq!(diff_ranges(b"abcd", b"abcd"), Vec::<(usize, usize)>::new());
+        assert_eq!(diff_ranges(b"abcd", b"aXcd"), vec![(1, 2)]);
+        assert_eq!(diff_ranges(b"abcd", b"aXYd"), vec![(1, 3)]);
+        assert_eq!(diff_ranges(b"ab", b"abcd"), Vec::<(usize, usize)>::new());
+    }
+
+    #[test]
+    fn nop_disable_changes_only_the_site() {
+        let s = site();
+        let bin = synthetic(s + 4);
+        let out = patch_bytes(&bin, Strategy::NopDisable, None).unwrap();
+        assert_eq!(out.len(), bin.len(), "nop-disable must not resize");
+        assert_eq!(diff_ranges(&bin, &out), vec![(s, s + 4)]);
+        assert_eq!(&out[s..s + 2], &thumb::NOP16);
+        assert_eq!(&out[s + 2..s + 4], &thumb::NOP16);
+    }
+
+    #[test]
+    fn detour_changes_only_site_and_payload_size_and_appends() {
+        let s = site();
+        let full = stub_full_off();
+        let bin = synthetic(s + 4);
+        let stub = b"KLFX-stub-bytes-0123".to_vec();
+        let out = patch_bytes(&bin, Strategy::Detour, Some(&stub)).unwrap();
+
+        assert_eq!(out.len(), full + stub.len());
+        // within the common length, exactly payload_size (54..58) then the BL site
+        assert_eq!(diff_ranges(&bin, &out), vec![(54, 58), (s, s + 4)]);
+        // the redirected BL targets STUB_BASE exactly
+        let bytes = [out[s], out[s + 1], out[s + 2], out[s + 3]];
+        assert_eq!(
+            thumb::decode_bl(bytes, Target::PATCH_SITE_ADDR),
+            Target::STUB_BASE
+        );
+        // padding between the original end and the stub offset is zero
+        assert!(out[bin.len()..full].iter().all(|&b| b == 0));
+        // the stub is appended verbatim
+        assert_eq!(&out[full..], &stub[..]);
+        // payload_size header field equals the new payload length
+        let ps = u32::from_le_bytes([out[54], out[55], out[56], out[57]]);
+        assert_eq!(ps as usize, out.len() - HEADER_SIZE);
+    }
+
+    #[test]
+    fn detour_rejects_oversized_image() {
+        let too_big = vec![0u8; stub_full_off() + 1];
+        assert!(patch_bytes(&too_big, Strategy::Detour, Some(b"KLFX")).is_err());
+    }
+
+    #[test]
+    fn patch_bytes_rejects_short_image() {
+        assert!(patch_bytes(&[0u8; 10], Strategy::NopDisable, None).is_err());
     }
 }

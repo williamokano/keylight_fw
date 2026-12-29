@@ -53,18 +53,21 @@ Run `selftest` before and after flashing to confirm the update was a success.
 > real memory/flash dump needs the **physical UART** (where the console output appears) or
 > **SWD/JTAG**. (The `kl-tool dump` command exists but only documents this limitation.)
 
-## 5. Switch Wi-Fi network (on-device) — proven working
+## 5. Switch Wi-Fi network (on-device)
 
-Reimplements the setup page: derives the AES-128 key from accessory-info, encrypts the
-credentials and `PUT /elgato/wifi-info`. The PUT is accepted **in-place** (no setup/AP mode);
-on success the light reboots and joins the new SSID.
+Reimplements the setup page: derives the AES-128 key from accessory-info (this derivation is
+**verified** against the setup-page JS by a unit test), encrypts the credentials and
+`PUT /elgato/wifi-info`.
 
 ```bash
 cargo run -p kl-tool -- provision --host <ip> --ssid IoT --pass '<pass>' --security 2         # dry-run
 cargo run -p kl-tool -- provision --host <ip> --ssid IoT --pass '<pass>' --security 2 --yes   # send
 ```
-Confirmed: `HTTP 200` → reboot → rejoins on the new SSID (keep a DHCP reservation by MAC so
-the IP stays stable). The password is only a runtime argument; it never touches the repo.
+The key derivation is proven; whether a **configured** light accepts `wifi-info` **in place** or
+only in **setup/AP mode** can depend on device state — the tool handles a `404` by telling you to
+factory-reset to setup mode. On success the light reboots and joins the new SSID (keep a DHCP
+reservation by MAC so the IP stays stable). The password is only a runtime argument; it never
+touches the repo.
 
 ## 6. Hardware validation of the bug (no firmware change — zero brick risk)
 
@@ -95,11 +98,14 @@ Do this only after: (a) the bug is reproduced on hardware (step 6), (b) the fix 
 in emulation (step 3), and (c) you have a **SOIC-8 clip** (flash-recovery) in hand for the
 `--i-have-recovery` gate — SWD on J6 is unresponsive on this unit, so UART is not a recovery path.
 
-Why the brick risk is low here:
+Why the brick risk *should* be low here (the first point is RE-inferred, not yet proven on hardware
+— hence the `--i-have-recovery` clip requirement):
 
-- **A/B slots, verify-before-switch.** The OTA writes the new image into the *inactive* slot
-  and only switches the boot slot after it validates. A failed or rejected upload leaves the
-  **running firmware untouched** — a reboot keeps the old, working firmware.
+- **A/B slots, verify-before-switch (inferred).** The OTA *appears* to write the new image into the
+  *inactive* slot and only switch the boot slot after it validates, which would leave the running
+  firmware untouched on a failed/rejected upload. This is inferred from decompilation and the
+  external Mini RE — **expected, not confirmed**. The separate open question is whether the
+  bootloader accepts an *unsigned* image at boot at all.
 - **The bypass is RAM-only.** Neutralizing the signature verifier (`ATSE` poke) lives in RAM
   and is gone on the next boot. It changes nothing on flash.
 - **The patch is minimal and emulation-validated** — a 4-byte call redirect plus a ~72-byte
@@ -113,7 +119,8 @@ Pre-flight checks:
 cargo run -p kl-patcher -- verify firmware/Firmware_Key_Light.bin out/keylight-patched.bin
 cargo run -p kl-tool    -- selftest --host <ip>          # baseline, all endpoints OK
 cargo run -p kl-tool    -- backup   --host <ip>          # save settings
-# identify your board's UART TX/RX/GND pads and connect the USB-serial adapter (3V3)
+# connect the J8 UART console to WATCH the boot (exact pinout in docs/HARDWARE.md).
+# (UART is eyes-on only; recovery if it bricks is the SOIC-8 clip — not the UART.)
 ```
 
 Then (same session, because the bypass is volatile):
@@ -127,8 +134,8 @@ cargo run -p kl-tool -- flash  --host <ip> --image out/keylight-patched.bin --ye
 > `--i-have-recovery` only once a flash-recovery path (SOIC-8 clip) is in hand, because the
 > debug port is locked and a bad flash can't be undone over the network. The wire protocol is
 > reverse-engineered from the firmware's HTTP strings and is **pending on-device validation**;
-> a malformed/incomplete upload fails safe (the device validates header→SHA-512→Ed25519→dual-slot
-> and rejects it rather than booting it).
+> a malformed/incomplete upload is *expected* to fail safe (the device is inferred to validate
+> header→SHA-512→Ed25519→dual-slot and reject it rather than boot it) — expected, not proven.
 
 After flashing:
 ```bash

@@ -78,4 +78,38 @@ mod tests {
     fn bl_odd_target_rejected() {
         assert!(encode_bl(0x3000_0434, 0x3008_8001).is_err());
     }
+
+    #[test]
+    fn bl_external_known_answers() {
+        // Ground truth from keystone (KS_ARCH_ARM | KS_MODE_THUMB), independent of this encoder —
+        // so a bug shared by encode AND decode (which the round-trip tests would miss) is caught.
+        // Covers a large forward, a large backward, and both ±16 MiB boundary offsets.
+        let vectors: [(u32, u32, [u8; 4]); 4] = [
+            (0x3000_0000, 0x3040_0004, [0x00, 0xf0, 0x00, 0xf0]), // +4 MiB
+            (0x3040_0000, 0x3000_0004, [0x00, 0xf4, 0x00, 0xf8]), // -4 MiB
+            (0x0100_0000, 0x0200_0002, [0xff, 0xf3, 0xff, 0xd7]), // +((1<<24)-2), max
+            (0x0200_0000, 0x0100_0004, [0x00, 0xf4, 0x00, 0xd0]), // -(1<<24), min
+        ];
+        for (pc, target, bytes) in vectors {
+            assert_eq!(
+                encode_bl(pc, target).unwrap(),
+                bytes,
+                "encode 0x{pc:08x}->0x{target:08x}"
+            );
+            assert_eq!(decode_bl(bytes, pc), target, "decode at pc=0x{pc:08x}");
+        }
+    }
+
+    #[test]
+    fn bl_range_boundaries() {
+        let pc = 0x0100_0000u32;
+        // largest even forward offset that fits: (1<<24)-2
+        assert!(encode_bl(pc, pc.wrapping_add(4).wrapping_add((1 << 24) - 2)).is_ok());
+        // one even step beyond -> out of range
+        assert!(encode_bl(pc, pc.wrapping_add(4).wrapping_add(1 << 24)).is_err());
+        // most-negative offset that fits: -(1<<24)
+        let pc2 = 0x0200_0000u32;
+        assert!(encode_bl(pc2, pc2.wrapping_add(4).wrapping_sub(1 << 24)).is_ok());
+        assert!(encode_bl(pc2, pc2.wrapping_add(4).wrapping_sub((1 << 24) + 2)).is_err());
+    }
 }
