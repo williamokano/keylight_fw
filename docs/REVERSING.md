@@ -46,13 +46,23 @@ Link-state signal for the fix: the app keeps the lwip netif pointer in the globa
 `netif + 4`, i.e. the IPv4 address. `FUN_30000fbc` treats an all-zero IP as "AUTOIP"
 (no DHCP). So `connected := *(u32*)0x300010ac != 0 && *(u32*)(netif+4) != 0`.
 
-## 4. The signature verifier and the bypass
+## 4. The OTA validation chain and the bypass
 
-- `/elgato/uart` exists → HTTP→AT-console bridge.
-- `ATSE=<addr>[<val>]` writes memory; `ATSD=<addr>` reads.
-- The `firmware-update/data` handler (`FUN_3002830c`) calls the verifier
-  **`FUN_3004a1b0` @ `0x3004a1b0`** (`0`=valid). Entry: `f0 b5 1f 46`.
-- Bypass: poke `movs r0,#0; bx lr` (`0x47702000`) at the entry → always "valid".
+- `/elgato/uart` is an HTTP→AT-console bridge. `ATSD=<addr>` reads (prints 4 words to UART);
+  `ATSE=<addr>,<value>` writes (comma, two parts).
+- The `firmware-update/data` handler (`FUN_3002830c`) validates, in order (decompiled):
+  1. **header fields** — `FUN_30027996` (magic `0xce`, board `0x35`=53, `"Elgato Firmware"`,
+     version); no key, no hash. The *"signature check (header only)"* log line.
+  2. **`SHA-512(header[0:0x40] ‖ payload)`**, streamed per chunk (`dxOTA_WriteWithVerify`
+     `FUN_300424ea` writes each chunk — its "verify" is a flash write-back check, not a checksum).
+  3. **Ed25519** — `FUN_3004a1b0(digest,0x40,slot2_pubkey,signature)` @ `0x3004a1b0` (`0`=valid).
+     Entry `f0 b5 1f 46` (LE `0x461fb5f0`, confirmed live via `ATSD`).
+- **No separate content checksum** — the only content-integrity gate is the Ed25519 signature.
+- **It lives in writable firmware** (handler + Ed25519 in SDRAM `Image3`; SHA-512 primitives in
+  SRAM `Image2`), *not* the ROM — which is why the runtime bypass works. Boot-time has no Ed25519:
+  the ROM validates `Image1`, and `Image1` gates `Image2` by the `RTKWin` magic.
+- Bypass: poke `movs r0,#0; bx lr` (`0x47702000`) at `0x3004a1b0` → always "valid". Or install
+  via uartburn (raw flash write), which never runs this handler. Full write-up: `docs/FLASHING.md`.
 
 ## 5. Tools and artifacts
 
