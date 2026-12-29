@@ -44,12 +44,22 @@ Living checklist. For the full picture see `README.md` and `docs/`.
 - [ ] Capture the field bug on the UART over days (the "never reconnects" trigger is still
       not reproduced; see SUMMARY.md and docs/CASE-STUDY.md).
 
-## Ideas (software, not yet done)
-- [ ] Decompile the SDK Wi-Fi auto-reconnect path now that it is named (`wifi_autoreconnect`,
-      `reconnect_timer` in SRAM) and cross-check against the app-side one-shot finding, to
-      narrow whether the field symptom is app-level or a driver/ROM wedge.
-- [ ] Investigate an HTTP read channel via `ATSE` + a response field that dereferences a
-      writable pointer (the Mini's Path 2 found none from `displayName`/`productName`).
+## Software follow-ups (done 2026-12-27)
+- [x] `kl-tool` light control: `status`/`on`/`off`/`brightness`/`temperature`/`identify`
+      (partial `PUT /elgato/lights`); tested live, state restored.
+- [x] Examined the SDK auto-reconnect path (docs/REVERSING.md §8): `wifi_autoreconnect` is a
+      registration shim; `RECONNECTION FAILURE` is in the SDK's disconnect-reason logging; the
+      finite retry-count loop has no ref in the image → it lives in the **boot ROM**, so the
+      app-vs-driver question needs the ROM (SWD), not more static work.
+- [x] Probed for an HTTP read channel (docs/REVERSING.md §9): accessory-info is built field by
+      field (no redirectable format pointer) → none found, matching the Mini's Path 2.
+- [x] Bumped CI actions off the deprecated Node 20 runtime.
+
+## Correction (2026-12-27)
+- There is **no working network-side mitigation**: the light runs on an ordinary WPA2-AES
+  2.4 GHz network (Nabucodonosor, no PMF/band-steering) and the bug happens there. Earlier
+  "dedicated SSID removes the triggering class" claims were wrong and have been corrected
+  across README/docs/SUMMARY; see `tasks/lessons.md`.
 
 ## Invariants (per-build — see docs/ARCHITECTURE.md)
 patch site `0x30000434` (payload `0x22F94`, `ff f7 87 ff`) · stub base `0x30088000` ·

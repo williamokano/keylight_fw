@@ -131,6 +131,28 @@ in the image" was read as "it's in the ROM", but the loop is in the image, just 
 dispatch/string tables (e.g. `wifi_autoreconnect`'s pointer in a table at `0x30013388`). Dumping
 the ROM is still valuable — it is the primitives the app calls and is needed for faithful
 re-hosting (`docs/CASE-STUDY.md`) — but it is not where the bug's decision lives.
+Specific SDK-reconnect findings from the software pass (consistent with the correction above —
+these are *indirection*, not evidence of ROM residence):
+
+- `wifi_autoreconnect` (`0x300132da`) is a small **registration shim**: it stores its arguments
+  into a struct and calls into the SDK; it is not the retry loop, and it is reached via a pointer
+  table at `0x30013388`.
+- `RECONNECTION FAILURE` (`0x30040890`) is referenced at `0x300402ae`, inside the SDK's
+  **disconnect-reason logging** (near-identical blocks each loading a reason string and calling
+  `0x30040354`) — it reports *why* the link dropped, not the finite-count give-up.
+- `auto reconnect ... Count = %d` (`0x300136aa`) has **no** PC-relative/pool reference in either
+  loaded region — the format strings are indexed from a table. That is the indirection that made
+  the loop look absent and was misread as "in ROM"; the ROM dump (above) confirms it is not.
+
+## 9. HTTP read channel — probed, none found (matches the Mini)
+
+An `ATSE` write + a response field that dereferences a *writable* pointer would give an
+arbitrary read over HTTP. Checked the `/elgato/accessory-info` builder: the response is
+assembled **field by field** (the key strings `productName`, `displayName`, `serialNumber`
+are separate flash/rodata constants, not one `sprintf` template), so there is no single format
+pointer to redirect, and the value strings are not exposed as live writable globals. Same
+conclusion as the Mini's Path 2: no easy read channel. A real one would need deeper dataflow
+RE for uncertain payoff.
 
 ## RE to-do
 

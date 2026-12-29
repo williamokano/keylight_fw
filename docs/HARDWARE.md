@@ -223,7 +223,11 @@ repo's `.gitignore` excludes `*.bin`; store dumps under a path outside the tree 
 
 ## Why this matters for the diagnosis
 
-The UART capture is how we finally *see* the failure (does it print `RECONNECTION FAILURE` — a
-logic give-up the app patch addresses — or go silent, a driver/ROM hang that needs a different
-fix). The memory dump is how we read the code that makes that decision. With `ATSD` the boot ROM
-is now readable without SWD, which unblocks the full re-hosting/emulation effort (`docs/CASE-STUDY.md`).
+Forced disconnects (AP off/on, wrong password) all **self-recover** on this firmware, yet the
+field bug still happens on an ordinary WPA2-AES 2.4 GHz network — so it is a rarer, intermittent
+condition with no network-side workaround. The UART capture is how we finally *see* it: whether
+the firmware prints `RECONNECTION FAILURE` (a logic give-up the app patch addresses) or goes
+silent (a driver/ROM hang that needs a different fix). The memory dump is how we read the code
+that makes that decision — and with `ATSD` the boot ROM is now readable without SWD, which
+unblocks the full re-hosting/emulation effort (`docs/CASE-STUDY.md`). Neither is required to use
+the light day-to-day — they're for nailing the root cause.

@@ -102,15 +102,20 @@ recovers; the app's one-shot path is never the deciding factor in these cases.
 **Honest course-correction:** the one-shot weakness we found in the app layer is real code,
 but we have **not** proven it is the cause of the field symptom ("never reconnects until a
 power cycle"). None of the forced failures reproduced it. The real trigger is rarer and
-specific — and since even auth failure recovers, it is likely a **driver/ROM-level wedge**
-(e.g. PMF/802.11w SA-Query, a group-key rekey, or MU-MIMO on multi-antenna modern APs),
-consistent with it appearing on a ZTE and a TP-Link+pfSense but not a Fritz!Box.
+intermittent.
+
+**Correction (observed on the owner's network).** An earlier draft guessed the trigger was an
+exotic router feature (PMF/802.11w SA-Query, a group-key rekey, or MU-MIMO on multi-antenna
+APs) and that a dedicated WPA2-AES 2.4 GHz SSID would remove the triggering class. That is
+**wrong**: the light runs on exactly such an ordinary WPA2-AES 2.4 GHz network (no PMF, no
+band-steering) and the "never reconnects" symptom **still occurs there**. So there is **no
+network-side setting that avoids it**, and the exotic-feature theory is weakened — the trigger
+is some intermittent, ordinary event (a brief AP drop, a router-side deauth, a DHCP/key rekey)
+that the forced tests don't reproduce, reaching the app's one-shot path.
 
 Implication: if the field bug is a driver hang, the app-layer patch may not fix it (the
 reconnect attempt would wedge too). The emulator proves the patch fixes the one-shot case;
-it does not prove the field symptom is that case. The reliable practical fix is the
-network-side mitigation (a dedicated WPA2-AES 2.4 GHz SSID, no WPA3/PMF/band-steering),
-which removes the triggering class.
+it does **not** prove the field symptom is that case, and the root cause remains open.
 
 So the "never reconnects until power-cycle" symptom is **not** a generic disconnect: it is a
 specific, intermittent condition on this router (a particular deauth reason / group-rekey
