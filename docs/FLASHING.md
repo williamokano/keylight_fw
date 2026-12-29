@@ -80,10 +80,12 @@ HTTP + the one-time RAM bypass**:
 
 - Ed25519 is checked (runs `FUN_3004a1b0`) → **bypass it** with `ATSE` (one-time, volatile).
 - Upload `kl-patcher`'s OTA app image (`Image2`+`Image3`) via `prepare`/`data`/`execute`.
-- Requires no secure-boot eFuse (confirm `efuse_get`) and the `RTKWin` magic intact (the patcher
-  preserves it). OTA writes the **inactive slot**, so the original image is kept (`docs/RECOVERY.md`).
+- Requires no secure-boot eFuse (Ameba1 has none per the evidence; note `efuse_get` is an internal
+  symbol, not an app-console command) and the `RTKWin` magic intact (the patcher preserves it). OTA
+  writes the **inactive slot**, so the original image is kept (`docs/RECOVERY.md`).
 
-For a bricked/offline device the recovery writer is **SWD**, not uartburn — see `docs/RECOVERY.md`.
+For a bricked/offline device the recovery writer is a **SOIC-8 clip** on the flash chip — SWD on J6
+is unresponsive on this unit, so it is not the recovery path. See `docs/RECOVERY.md`.
 
 ## Procedure — OTA path (bench, dry-run by default)
 
@@ -100,23 +102,26 @@ but gated behind `--i-have-recovery` (not just `--yes`), because the debug port 
 bad flash can't be undone over the network — so pass it only with a SOIC-8 clip (or equivalent
 flash-recovery) in hand.
 
-**Wire protocol** (RE'd from our firmware's HTTP strings; cross-checked against the Key Light
-Mini's `docs/03-http-api.md`): `prepare` and `data` are **PUT**, `execute` is **POST**. Data
-chunks carry the raw bytes with the byte `offset` (our firmware exposes an `offset` string; sent
-as `?offset=N`, pending on-device confirmation) and return **202** ("chunk accepted, more wanted")
-per chunk, **200** when done. **400** = the image was rejected (size/header/signature) → fails
-safe, the original slot keeps booting. A request carrying an `Origin` header is refused **403**
-(our minimal client sends none). The device validates the whole image (header → SHA-512 → Ed25519
-→ dual-slot) before `execute` flips the boot marker, so a malformed/incomplete upload cannot boot.
-This path is **untested on hardware** — validate on the bench with recovery ready.
+**Wire protocol** (RE'd from our firmware's HTTP strings; cross-checked against the **external**
+Key Light Mini RE by schlarpc — its `docs/03-http-api.md`, *not* a file in this repo): `prepare` and
+`data` are **PUT**, `execute` is **POST**. Data chunks carry the raw bytes with the byte `offset`
+(our firmware exposes an `offset` string; the tool sends it as the `?offset=N` query parameter —
+pending on-device confirmation) and are **expected** to return **202** ("chunk accepted, more
+wanted") per chunk and **200** when done. The client accepts any **2xx** but **refuses to execute if
+the final block is not 200**. **400** = the image was rejected (size/header/signature) → fails safe,
+the original slot keeps booting. A request carrying an `Origin` header is refused **403** (our
+minimal client sends none). Image validation happens during the **data** phase (header → SHA-512 →
+Ed25519 → dual-slot); `execute` only commits (flips the boot marker) and reboots, so a
+malformed/incomplete upload cannot boot. This path is **untested on hardware** — validate on the
+bench with recovery ready.
 
 ## Rollback / recovery
 
 If the light still boots and is reachable: **OTA the original back**
 (`firmware/Firmware_Key_Light.bin` is correctly signed, so it passes with no bypass). If it won't
 boot: the original image is **still in the other OTA slot** — recovery is restoring the boot marker
-(a power-cycle may auto-revert; otherwise a small SWD write), per `docs/RECOVERY.md`. No clip needed
-in the normal case.
+(a power-cycle may auto-revert; otherwise a **SOIC-8 clip** write, since SWD on J6 is unresponsive on
+this unit), per `docs/RECOVERY.md`.
 
 ## Honest uncertainties (remaining)
 

@@ -9,6 +9,12 @@ description = "Talks to the Key Light over the network: compatibility probe, bac
 name = "kl-tool"
 path = "src/main.rs"
 
+[features]
+# The real OTA write path is compiled out by default (AGENTS.md hard rule: no flashing
+# until the bypass + OTA are bench-validated with recovery available). Build with
+# `--features dangerous-flash` to enable `kl-tool flash --yes --i-have-recovery`.
+dangerous-flash = []
+
 [dependencies]
 clap = { version = "4.5.23", features = ["derive"] }
 anyhow = "1.0.95"
