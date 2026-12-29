@@ -89,10 +89,11 @@ It **cannot** rule out a bad hardware outcome, because it does not model:
 3. **The OTA write path** itself (bypass + flash), which is untested.
 
 A bad flash is only *permanent* if it can't be re-flashed. An app OTA never touches the
-bootloader, and the ROM's `uartburn` download mode is immutable silicon — so with a **proven
-recovery net** a bad flash is recoverable. The responsible pre-flash checklist:
+bootloader — so with a **proven recovery net** a bad flash is recoverable. (Note: `uartburn` is not
+an Ameba1 feature and SWD on J6 is unresponsive on this unit — the recovery net is a **SOIC-8 clip**
+on the flash chip; see `docs/RECOVERY.md`.) The responsible pre-flash checklist:
 
 1. ✅ exact root cause  2. ✅ fix validated in emulation  3. ✅ patch byte-integrity
-4. ❌ **recovery net proven** (re-flash the golden image over `uartburn`/SWD) — do this first
+4. ❌ **recovery net proven** (dump + re-flash the golden image with a SOIC-8 clip) — do this first
 5. ❓ bootloader accepts the unsigned image at boot (read it, or test with recovery ready)
 6. ❌ first boot watched over UART

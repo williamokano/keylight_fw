@@ -32,7 +32,7 @@ marker to the new slot.
 
 **There is no separate content checksum.** The *only* content-integrity gate is the Ed25519
 signature. So nothing needs to be "recomputed" — either the signature is bypassed (OTA path) or
-not consulted at all (uartburn path). The header fields must stay valid either way.
+not consulted at all (a direct SWD flash write). The header fields must stay valid either way.
 
 ## Where the validation lives — and why that matters
 
@@ -72,18 +72,20 @@ UART** (HTTP always returns `200`, empty body — see `docs/HARDWARE.md` / `docs
 | `ATSC` | `_AT_SYSTEM_CLEAR_OTA_SIGNATURE_` (clears the OTA signature marker) |
 | `ATSR` | `_AT_SYSTEM_RECOVER_OTA_SIGNATURE_` |
 
-## Two ways to install the patched image
+## How to install the patched image: OTA (the practical path)
 
-| | **OTA** (HTTP firmware-update) | **uartburn** (raw flash write) |
-|---|---|---|
-| Ed25519 checked? | yes (runs `FUN_3004a1b0`) | **no** — writes flash directly, never runs the app handler |
-| Signature bypass needed? | **yes** (`ATSE` the verifier, one-time, volatile) | **no** |
-| Image format | `kl-patcher`'s OTA app image (Image2+Image3) | a **full-flash** image = dumped flash with Image2/Image3 replaced by the patched app |
-| Also the recovery writer? | no | **yes** (see `docs/RECOVERY.md`) |
+Ameba1 has **no UART download** (uartburn is not a thing here — confirmed: `reboot uartburn` just
+reboots, and the manual documents only SWD/JTAG programming). So the install path is **OTA over
+HTTP + the one-time RAM bypass**:
 
-Both require: no secure-boot eFuse (confirm `efuse_get`) and the `RTKWin` magic intact (the
-patcher preserves it). The uartburn path needs no bypass but more image prep; the OTA path takes
-the patched `.bin` directly but needs the one-time RAM bypass.
+- Ed25519 is checked (runs `FUN_3004a1b0`) → **bypass it** with `ATSE` (one-time, volatile).
+- Upload `kl-patcher`'s OTA app image (`Image2`+`Image3`) via `prepare`/`data`/`execute`.
+- Requires no secure-boot eFuse (Ameba1 has none per the evidence; note `efuse_get` is an internal
+  symbol, not an app-console command) and the `RTKWin` magic intact (the patcher preserves it). OTA
+  writes the **inactive slot**, so the original image is kept (`docs/RECOVERY.md`).
+
+For a bricked/offline device the recovery writer is a **SOIC-8 clip** on the flash chip — SWD on J6
+is unresponsive on this unit, so it is not the recovery path. See `docs/RECOVERY.md`.
 
 ## Procedure — OTA path (bench, dry-run by default)
 
@@ -91,19 +93,35 @@ the patched `.bin` directly but needs the one-time RAM bypass.
 2. **Read** the verifier word so you can restore it:
    `POST /elgato/uart` body `ATSD=3004A1B0` → should read `461FB5F0` (on the UART).
 3. **Poke** the bypass: `POST /elgato/uart` body `ATSE=3004A1B0,47702000`.
-4. **Flash** over OTA: `prepare` → `data` (in blocks) → `execute`.
+4. **Flash** over OTA: `PUT prepare` → `PUT data?offset=N` (in blocks) → `POST execute`.
 5. The poke is **volatile** (SDRAM reloads from flash on boot), so the OTA must happen in the
    same session; after a successful flash + reboot the patched image runs on its own.
 
-`kl-tool bypass`/`flash` do steps 2–4 (dry-run by default).
+`kl-tool bypass`/`flash` do steps 2–4 (dry-run by default). The OTA flasher is **implemented**
+but gated behind `--i-have-recovery` (not just `--yes`), because the debug port is locked and a
+bad flash can't be undone over the network — so pass it only with a SOIC-8 clip (or equivalent
+flash-recovery) in hand.
+
+**Wire protocol** (RE'd from our firmware's HTTP strings; cross-checked against the **external**
+Key Light Mini RE by schlarpc — its `docs/03-http-api.md`, *not* a file in this repo): `prepare` and
+`data` are **PUT**, `execute` is **POST**. Data chunks carry the raw bytes with the byte `offset`
+(our firmware exposes an `offset` string; the tool sends it as the `?offset=N` query parameter —
+pending on-device confirmation) and are **expected** to return **202** ("chunk accepted, more
+wanted") per chunk and **200** when done. The client accepts any **2xx** but **refuses to execute if
+the final block is not 200**. **400** = the image was rejected (size/header/signature) → fails safe,
+the original slot keeps booting. A request carrying an `Origin` header is refused **403** (our
+minimal client sends none). Image validation happens during the **data** phase (header → SHA-512 →
+Ed25519 → dual-slot); `execute` only commits (flips the boot marker) and reboots, so a
+malformed/incomplete upload cannot boot. This path is **untested on hardware** — validate on the
+bench with recovery ready.
 
 ## Rollback / recovery
 
-**Flashing the original back always passes validation** (it is correctly signed) — or via
-uartburn just write the untouched full-flash **dump** back. Prove the recovery path
-**non-destructively first** (enter uartburn → dump + verify → identity write-back) per
-`docs/RECOVERY.md` before any risky write. The ROM download mode is immutable silicon, so a bad
-flash is recoverable, not fatal — provided recovery was proven first.
+If the light still boots and is reachable: **OTA the original back**
+(`firmware/Firmware_Key_Light.bin` is correctly signed, so it passes with no bypass). If it won't
+boot: the original image is **still in the other OTA slot** — recovery is restoring the boot marker
+(a power-cycle may auto-revert; otherwise a **SOIC-8 clip** write, since SWD on J6 is unresponsive on
+this unit), per `docs/RECOVERY.md`.
 
 ## Honest uncertainties (remaining)
 

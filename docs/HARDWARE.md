@@ -19,7 +19,7 @@ Three headers are relevant (silkscreen labels, right-side up):
 |---|---|---|
 | **J8** (`UART`) | LOGUART console | logs + the `ATSD` memory dump (this doc) |
 | **J7** (`FW DOWNLOAD`) | ROM UART download mode | flash read/write (alternative route) |
-| **J6 / DEBUG** (2×5) | SWD/JTAG | flash dump + recovery (Part 4) |
+| **J6 / DEBUG** (2×5) | SWD/JTAG | **unresponsive on this unit** (Part 4); recovery is via a SOIC-8 clip (`docs/RECOVERY.md`) |
 
 They are **through-holes**, not pads. You do not need to solder — a male jumper pin wedged
 against the plated wall of the hole and taped down makes a good enough contact (see below).
@@ -172,18 +172,27 @@ the reconnect bug lives in the app image. See `docs/REVERSING.md` §8.
 > (recoverable by power-cycle). Probe a single word first (`ATSD=<addr>`) and only dump ranges
 > that respond with sane data; stop where it turns to zeros.
 
-## Part 4 — SWD dump + recovery (alternative, and for flash)
+## Part 4 — SWD dump + recovery (does NOT work on this unit)
 
-SWD is still the route for the **full 4 MB flash** (bootloader + images + config, which `ATSD`
-can't reach via XIP) and for **re-flashing** if anything goes wrong.
+> **SWD is closed on this light.** We tested J6 exhaustively — every signal hole, both polarities
+> (SWCLK/SWDIO), with **OpenOCD** (CMSIS-DAP via a Pico debugprobe) **and** a **MicroPython bit-bang
+> scanner**, during normal operation **and** across six power-cycle boot windows — and the DAP never
+> attaches. The debug port is locked. The procedure below is kept as a generic RTL8195A reference
+> (and for boards where SWD *is* open), but on this unit it is **non-functional**. For the full-flash
+> dump and for recovery, use a **SOIC-8 clip** on the flash chip instead — see `docs/RECOVERY.md`
+> Tier 2.
+
+On boards where it works, SWD is the route for the **full 4 MB flash** (bootloader + images +
+config, which `ATSD` can't reach via XIP) and for **re-flashing** if anything goes wrong.
 
 ### Wire SWD (DEBUG / J6)
 - Pico **GP2** → board **SWCLK**
 - Pico **GP3** ↔ board **SWDIO**
 - **GND** ↔ **GND**
 
-Identify SWCLK/SWDIO on the J6 header by probing (or docs). `ATSJ=off` in the firmware confirms
-the debug port is software-controllable, so it's normally available.
+Identify SWCLK/SWDIO on the J6 header by probing (or docs). `ATSJ=off` in the firmware shows the
+debug port is software-controllable — and on this unit it is evidently left **disabled**: the DAP
+does not attach regardless (see the warning above).
 
 ### Dump with OpenOCD
 RTL8195A is a Cortex-M3; there's no stock target file, so use a generic Cortex-M config:

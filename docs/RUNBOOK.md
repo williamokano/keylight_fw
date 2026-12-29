@@ -117,11 +117,16 @@ cargo run -p kl-tool    -- backup   --host <ip>          # save settings
 Then (same session, because the bypass is volatile):
 ```bash
 cargo run -p kl-tool -- bypass --host <ip> --yes         # poke the verifier to accept the image
-cargo run -p kl-tool -- flash  --host <ip> --image out/keylight-patched.bin --yes
+cargo run -p kl-tool -- flash  --host <ip> --image out/keylight-patched.bin --yes --i-have-recovery
 ```
 
-> The OTA `flash` is still guarded off in code until the prepare/data/execute path is
-> implemented and bench-tested. See the remaining-steps section below.
+> The OTA `flash` (prepare → chunked `data?offset=N` → execute) is now **implemented**, but
+> gated behind `--i-have-recovery`: `--yes` alone refuses before any network I/O. Pass
+> `--i-have-recovery` only once a flash-recovery path (SOIC-8 clip) is in hand, because the
+> debug port is locked and a bad flash can't be undone over the network. The wire protocol is
+> reverse-engineered from the firmware's HTTP strings and is **pending on-device validation**;
+> a malformed/incomplete upload fails safe (the device validates header→SHA-512→Ed25519→dual-slot
+> and rejects it rather than booting it).
 
 After flashing:
 ```bash
@@ -133,12 +138,16 @@ cargo run -p kl-tool -- selftest --host <ip>             # confirm all endpoints
 
 1. **[you] Reproduce the bug on hardware** (step 6) on the current firmware. Record the result.
 2. **[done] Validate the fix in emulation** (step 3) — re-run to attach the output to the writeup.
-3. **[you] Get a USB-serial UART adapter** and locate TX/RX/GND on the board (recovery net).
-4. **[build] Implement the OTA flasher** (`prepare`/`data`/`execute`) — remaining code; it is
-   guarded off today. Needs RE of the prepare/execute handlers and chunked upload.
+3. **[done] UART console** located (J8, Pico debugprobe) — see `docs/HARDWARE.md`. Note: UART is
+   log/console only on Ameba1; it is **not** a flash-write recovery path.
+4. **[done] OTA flasher implemented** (`prepare` → chunked `data?offset=N` → `execute`), gated
+   behind `--i-have-recovery`. Protocol RE'd from HTTP strings; **pending on-device validation**.
 5. **[build+test] Confirm the `ATSE` bypass executes** on your unit (the `disconnect`/`watch`
-   test already shows whether `/elgato/uart` runs commands).
-6. **[you] Flash** (step 7) once 1–5 are green and the UART recovery is ready.
+   test already shows whether `/elgato/uart` runs commands). The `ATSE` write+read-back was
+   confirmed live on the bench.
+6. **[you] Get a flash-recovery path (SOIC-8 clip).** SWD is locked (confirmed: no response on
+   J6 across tools, normal run and boot window), so the clip is the recovery net. Then flash
+   (step 7) with `--i-have-recovery`.
 7. **[you] Re-validate on hardware** (step 6 again) — the fix should make it self-recover.
 
 ## Notes

@@ -1,128 +1,113 @@
 //! Minimal HTTP client over TCP. The Key Light serves plain HTTP on port 9123,
 //! so we need no TLS and no networking crates.
+//!
+//! All requests go through `send`, and all responses through `read_response`, so every
+//! entry point (`get`, `request`, `put_octet`) fails identically: an empty reply, an
+//! unparseable status line, or a reply truncated by a timeout is surfaced as an error
+//! rather than returned as a bogus `Resp { status: 0 }` or a partial body. That matters
+//! because `put_octet` carries the OTA `prepare`/`data` chunks, where a silent
+//! partial-success would be dangerous.
 
 use anyhow::{bail, Context, Result};
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::TcpStream;
 use std::time::Duration;
+
+const IO_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub struct Resp {
     pub status: u16,
     pub body: Vec<u8>,
 }
 
-pub fn request(host: &str, method: &str, path: &str, body: Option<&[u8]>) -> Result<Resp> {
+/// Core: open a connection, send one request, read one response.
+fn send(
+    host: &str,
+    method: &str,
+    path: &str,
+    content_type: Option<&str>,
+    body: &[u8],
+) -> Result<Resp> {
     let addr = format!("{host}:9123");
     let mut stream = TcpStream::connect(&addr).with_context(|| format!("connecting to {addr}"))?;
-    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
-    stream.set_write_timeout(Some(Duration::from_secs(10)))?;
+    stream.set_read_timeout(Some(IO_TIMEOUT))?;
+    stream.set_write_timeout(Some(IO_TIMEOUT))?;
 
-    let body = body.unwrap_or(&[]);
-    let mut req =
+    let mut head =
         format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nAccept: */*\r\n");
     if !body.is_empty() {
-        req.push_str(&format!(
-            "Content-Type: application/json\r\nContent-Length: {}\r\n",
+        let ct = content_type.unwrap_or("application/octet-stream");
+        head.push_str(&format!(
+            "Content-Type: {ct}\r\nContent-Length: {}\r\n",
             body.len()
         ));
     }
-    req.push_str("\r\n");
+    head.push_str("\r\n");
 
-    stream.write_all(req.as_bytes())?;
+    stream
+        .write_all(head.as_bytes())
+        .with_context(|| format!("sending {method} {path} to {addr}"))?;
     if !body.is_empty() {
-        stream.write_all(body)?;
+        stream
+            .write_all(body)
+            .with_context(|| format!("sending body of {method} {path} to {addr}"))?;
     }
     stream.flush()?;
 
-    // The server may keep the connection alive and not close; read until EOF or timeout,
-    // treating WouldBlock/TimedOut as "no more data".
+    read_response(&mut stream, &addr)
+}
+
+/// Read until the body is complete (`Content-Length` satisfied), EOF, or a timeout. A timeout
+/// that leaves a declared `Content-Length` unmet, or that never produced a terminated header, is
+/// an error — not silently treated as a complete response.
+fn read_response(stream: &mut TcpStream, addr: &str) -> Result<Resp> {
     let mut raw = Vec::new();
     let mut buf = [0u8; 4096];
+    let mut timed_out = false;
     loop {
         match stream.read(&mut buf) {
-            Ok(0) => break,
+            Ok(0) => break, // clean EOF (server closed after Connection: close)
             Ok(n) => {
                 raw.extend_from_slice(&buf[..n]);
                 if body_complete(&raw) {
                     break;
                 }
             }
-            Err(e)
-                if e.kind() == std::io::ErrorKind::WouldBlock
-                    || e.kind() == std::io::ErrorKind::TimedOut =>
-            {
-                break
+            Err(e) if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut => {
+                timed_out = true;
+                break;
             }
             Err(e) => return Err(e).context("reading response"),
         }
     }
-    if raw.is_empty() {
-        bail!("empty response from {addr}");
-    }
 
+    if raw.is_empty() {
+        bail!("empty response from {addr} (connection produced no data)");
+    }
     let split = raw
         .windows(4)
         .position(|w| w == b"\r\n\r\n")
-        .context("HTTP response without a terminated header")?;
-    let head = &raw[..split];
+        .with_context(|| {
+            format!("response from {addr} had no complete HTTP header (connection ended early)")
+        })?;
+    let head = String::from_utf8_lossy(&raw[..split]).into_owned();
     let body = raw[split + 4..].to_vec();
 
-    let head_str = String::from_utf8_lossy(head);
-    let status_line = head_str.lines().next().unwrap_or("");
-    let status: u16 = status_line
-        .split_whitespace()
-        .nth(1)
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0);
-    if status == 0 {
-        bail!("could not parse status line: {status_line:?}");
-    }
-    Ok(Resp { status, body })
-}
-
-pub fn get(host: &str, path: &str) -> Result<Resp> {
-    request(host, "GET", path, None)
-}
-
-/// PUT a raw binary body with Content-Type: application/octet-stream (the Wi-Fi provisioning).
-pub fn put_octet(host: &str, path: &str, body: &[u8]) -> Result<Resp> {
-    let addr = format!("{host}:9123");
-    let mut stream = TcpStream::connect(&addr).with_context(|| format!("connecting to {addr}"))?;
-    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
-    stream.set_write_timeout(Some(Duration::from_secs(10)))?;
-    let head = format!(
-        "PUT {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nAccept: */*\r\n\
-         Content-Type: application/octet-stream\r\nContent-Length: {}\r\n\r\n",
-        body.len()
-    );
-    stream.write_all(head.as_bytes())?;
-    stream.write_all(body)?;
-    stream.flush()?;
-    let mut raw = Vec::new();
-    let mut buf = [0u8; 4096];
-    loop {
-        match stream.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => {
-                raw.extend_from_slice(&buf[..n]);
-                if body_complete(&raw) {
-                    break;
-                }
+    // A timeout that cut the body short (declared Content-Length not reached) is a truncated
+    // reply — the operation's outcome is unknown, so do not parse it as a valid response.
+    if timed_out {
+        if let Some(n) = content_length(&head) {
+            if body.len() < n {
+                bail!(
+                    "response from {addr} timed out mid-body ({} of {n} bytes received); \
+                     the operation's outcome is UNKNOWN",
+                    body.len()
+                );
             }
-            Err(e)
-                if e.kind() == std::io::ErrorKind::WouldBlock
-                    || e.kind() == std::io::ErrorKind::TimedOut =>
-            {
-                break
-            }
-            Err(e) => return Err(e).context("reading response"),
         }
     }
-    let split = raw
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .context("HTTP response without a terminated header")?;
-    let status: u16 = String::from_utf8_lossy(&raw[..split])
+
+    let status: u16 = head
         .lines()
         .next()
         .unwrap_or("")
@@ -130,10 +115,34 @@ pub fn put_octet(host: &str, path: &str, body: &[u8]) -> Result<Resp> {
         .nth(1)
         .and_then(|s| s.parse().ok())
         .unwrap_or(0);
-    Ok(Resp {
-        status,
-        body: raw[split + 4..].to_vec(),
-    })
+    if status == 0 {
+        bail!(
+            "could not parse HTTP status line from {addr}: {:?}",
+            head.lines().next().unwrap_or("")
+        );
+    }
+    Ok(Resp { status, body })
+}
+
+pub fn request(host: &str, method: &str, path: &str, body: Option<&[u8]>) -> Result<Resp> {
+    send(
+        host,
+        method,
+        path,
+        Some("application/json"),
+        body.unwrap_or(&[]),
+    )
+}
+
+pub fn get(host: &str, path: &str) -> Result<Resp> {
+    request(host, "GET", path, None)
+}
+
+/// PUT a raw binary body with `Content-Type: application/octet-stream` (Wi-Fi provisioning and
+/// OTA firmware upload). Uses the same read/parse path as `request`, so it has identical
+/// empty-response, unparseable-status and truncation guards.
+pub fn put_octet(host: &str, path: &str, body: &[u8]) -> Result<Resp> {
+    send(host, "PUT", path, Some("application/octet-stream"), body)
 }
 
 /// Quick reachability check: can we open a TCP connection to the HTTP port soon?
@@ -150,21 +159,25 @@ pub fn reachable(host: &str, timeout_secs: u64) -> bool {
     TcpStream::connect_timeout(&sa, Duration::from_secs(timeout_secs)).is_ok()
 }
 
-/// true if `raw` already contains the header plus a body of Content-Length size.
-fn body_complete(raw: &[u8]) -> bool {
-    let Some(split) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
-        return false;
-    };
-    let head = String::from_utf8_lossy(&raw[..split]);
-    let len = head.lines().find_map(|l| {
+/// Parse a `Content-Length` header value from a header block, if present.
+fn content_length(head: &str) -> Option<usize> {
+    head.lines().find_map(|l| {
         let (k, v) = l.split_once(':')?;
         if k.trim().eq_ignore_ascii_case("content-length") {
             v.trim().parse::<usize>().ok()
         } else {
             None
         }
-    });
-    match len {
+    })
+}
+
+/// true if `raw` already contains the header plus a body of Content-Length size.
+fn body_complete(raw: &[u8]) -> bool {
+    let Some(split) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
+        return false;
+    };
+    let head = String::from_utf8_lossy(&raw[..split]);
+    match content_length(&head) {
         Some(n) => raw.len() >= split + 4 + n,
         None => false,
     }
