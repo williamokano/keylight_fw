@@ -72,8 +72,17 @@ enum Cmd {
         host: String,
         #[arg(long)]
         image: PathBuf,
+        /// Perform the upload (default is a dry-run that only prints the plan).
         #[arg(long)]
         yes: bool,
+        /// Arming gate: assert a flash-recovery path is in hand (e.g. a SOIC-8 clip),
+        /// because a bad flash cannot be undone over the network with the debug port
+        /// locked. `--yes` alone will NOT write; `--yes --i-have-recovery` does.
+        #[arg(long = "i-have-recovery")]
+        armed: bool,
+        /// Data chunk size in bytes (server enforces a per-chunk time limit; keep modest).
+        #[arg(long, default_value_t = 4096)]
+        chunk: usize,
     },
     /// Dump device memory over HTTP via `ATSD` (EXPERIMENTAL, slow: one word per request).
     /// Resumable: re-running appends from where the output file left off.
@@ -223,7 +232,13 @@ fn main() -> Result<()> {
         Cmd::Probe { host } => cmd_probe(&host),
         Cmd::Backup { host, out } => cmd_backup(&host, &out),
         Cmd::Bypass { host, restore, yes } => cmd_bypass(&host, restore, yes),
-        Cmd::Flash { host, image, yes } => cmd_flash(&host, &image, yes),
+        Cmd::Flash {
+            host,
+            image,
+            yes,
+            armed,
+            chunk,
+        } => cmd_flash(&host, &image, yes, armed, chunk),
         Cmd::Dump {
             host,
             start,
@@ -873,31 +888,116 @@ fn cmd_bypass(host: &str, restore: bool, yes: bool) -> Result<()> {
     Ok(())
 }
 
-fn cmd_flash(host: &str, image: &std::path::Path, yes: bool) -> Result<()> {
+/// OTA endpoints (reverse-engineered from the firmware's HTTP handler strings in
+/// 1.0.3-222). The `data` handler (`FUN_3002830c`) reads a Content-Length body and an
+/// `offset`, streams SHA-512 over header||payload, verifies the Ed25519 signature
+/// (`FUN_3004a1b0`) and writes each chunk to the inactive slot via `dxOTA_WriteWithVerify`.
+const OTA_PREPARE: &str = "/elgato/firmware-update/prepare";
+const OTA_DATA: &str = "/elgato/firmware-update/data";
+const OTA_EXECUTE: &str = "/elgato/firmware-update/execute";
+
+fn cmd_flash(
+    host: &str,
+    image: &std::path::Path,
+    yes: bool,
+    armed: bool,
+    chunk: usize,
+) -> Result<()> {
     let img = std::fs::read(image).with_context(|| format!("reading {}", image.display()))?;
-    println!("=== OTA FLASH (EXPERIMENTAL) ===");
+    if img.is_empty() {
+        bail!("image {} is empty", image.display());
+    }
+    let chunk = chunk.clamp(256, 32 * 1024);
+    let nblocks = img.len().div_ceil(chunk);
+
+    println!("=== OTA FLASH (EXPERIMENTAL / untested on RTL8195A) ===");
     println!("host               {host}");
     println!(
         "image              {} ({} bytes)",
         image.display(),
         img.len()
     );
-    println!("flow               PUT /elgato/firmware-update/prepare");
-    println!("                   PUT /elgato/firmware-update/data   (in blocks)");
-    println!("                   PUT /elgato/firmware-update/execute");
+    println!("chunk size         {chunk} bytes  ({nblocks} blocks)");
+    println!("flow               PUT  {OTA_PREPARE}");
+    println!("                   PUT  {OTA_DATA}?offset=N   (x{nblocks}, chunk 2xx/202)");
+    println!("                   POST {OTA_EXECUTE}");
     println!();
-    println!("Prerequisite: the signature bypass must be applied first (the image is not");
-    println!("validly signed). Run `kl-tool bypass --yes` before this.");
+    println!("Prerequisite: apply the signature bypass first UNLESS the image is validly");
+    println!("signed. The stock image is signed; the patched image is NOT -> run");
+    println!("`kl-tool bypass --yes` before flashing the patched image.");
     println!();
+    println!("Protocol note: the endpoints and the chunked `offset` upload are reverse-");
+    println!("engineered from the firmware's HTTP strings; the prepare/execute bodies are");
+    println!("best-effort (empty). A malformed or incomplete upload is REJECTED by the");
+    println!("device's own validation (header -> SHA-512 -> Ed25519 -> dual-slot), so it fails");
+    println!("safe rather than booting a bad image -- but confirm on the bench with recovery.");
+    println!();
+
     if !yes {
-        println!("DRY-RUN. Nothing sent. Real flashing is NOT implemented with enough safety");
-        println!("at this stage (brick risk). See docs/FLASHING.md.");
+        println!("DRY-RUN. Nothing sent. To execute: --yes --i-have-recovery");
         return Ok(());
     }
-    bail!(
-        "real flashing is disabled for safety in this version. Remove this guard only once \
-         the bypass and OTA are validated on the bench, with UART recovery ready."
+    if !armed {
+        bail!(
+            "refusing to write without --i-have-recovery. With the debug port locked, a bad \
+             flash cannot be undone over the network; pass --i-have-recovery only once a \
+             flash-recovery path (e.g. a SOIC-8 clip) is in hand. See docs/FLASHING.md."
+        );
+    }
+
+    // 1) prepare
+    println!("[1/3] prepare ...");
+    let r =
+        http::put_octet(host, OTA_PREPARE, &[]).with_context(|| format!("PUT {OTA_PREPARE}"))?;
+    if !(200..300).contains(&r.status) {
+        bail!("{OTA_PREPARE} -> HTTP {} (expected 2xx)", r.status);
+    }
+
+    // 2) data chunks, each at its byte offset
+    println!(
+        "[2/3] uploading {} bytes in {nblocks} blocks ...",
+        img.len()
     );
+    let mut offset = 0usize;
+    for (i, part) in img.chunks(chunk).enumerate() {
+        let path = format!("{OTA_DATA}?offset={offset}");
+        let r = http::put_octet(host, &path, part)
+            .with_context(|| format!("PUT {path} ({} bytes)", part.len()))?;
+        if !(200..300).contains(&r.status) {
+            bail!(
+                "data block {}/{nblocks} at offset {offset} -> HTTP {} (expected 2xx); \
+                 aborting BEFORE execute (nothing has been committed to boot)",
+                i + 1,
+                r.status
+            );
+        }
+        offset += part.len();
+        if (i + 1) % 16 == 0 || i + 1 == nblocks {
+            println!("      {}/{nblocks} blocks ({offset} bytes)", i + 1);
+        }
+    }
+
+    // 3) execute -- a POST (per the Mini HTTP-API doc): the device validates the whole image,
+    // flips the boot marker and reboots. It commonly drops the TCP connection as it reboots;
+    // treat a dropped connection as success. HTTP 400 here = the image was rejected (fails safe,
+    // the original slot keeps booting).
+    println!("[3/3] execute (POST; device validates + reboots) ...");
+    match http::request(host, "POST", OTA_EXECUTE, None) {
+        Ok(resp) if (200..300).contains(&resp.status) => {
+            println!("{OTA_EXECUTE} -> HTTP {}", resp.status)
+        }
+        Ok(resp) => bail!(
+            "{OTA_EXECUTE} -> HTTP {}: the device rejected the image (validation failed) -- \
+             it will keep booting the original slot",
+            resp.status
+        ),
+        Err(e) => println!("{OTA_EXECUTE}: connection ended ({e}) -- device likely rebooting"),
+    }
+    println!();
+    println!("Upload complete. Watch the UART console and whether the light rejoins Wi-Fi.");
+    println!("If it does not come back: power-cycle (the dual-slot marker may auto-revert);");
+    println!("otherwise use the flash-recovery path to restore the original.");
+    Ok(())
 }
 
 #[cfg(test)]

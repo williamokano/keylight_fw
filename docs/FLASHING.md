@@ -91,11 +91,24 @@ For a bricked/offline device the recovery writer is **SWD**, not uartburn — se
 2. **Read** the verifier word so you can restore it:
    `POST /elgato/uart` body `ATSD=3004A1B0` → should read `461FB5F0` (on the UART).
 3. **Poke** the bypass: `POST /elgato/uart` body `ATSE=3004A1B0,47702000`.
-4. **Flash** over OTA: `prepare` → `data` (in blocks) → `execute`.
+4. **Flash** over OTA: `PUT prepare` → `PUT data?offset=N` (in blocks) → `POST execute`.
 5. The poke is **volatile** (SDRAM reloads from flash on boot), so the OTA must happen in the
    same session; after a successful flash + reboot the patched image runs on its own.
 
-`kl-tool bypass`/`flash` do steps 2–4 (dry-run by default).
+`kl-tool bypass`/`flash` do steps 2–4 (dry-run by default). The OTA flasher is **implemented**
+but gated behind `--i-have-recovery` (not just `--yes`), because the debug port is locked and a
+bad flash can't be undone over the network — so pass it only with a SOIC-8 clip (or equivalent
+flash-recovery) in hand.
+
+**Wire protocol** (RE'd from our firmware's HTTP strings; cross-checked against the Key Light
+Mini's `docs/03-http-api.md`): `prepare` and `data` are **PUT**, `execute` is **POST**. Data
+chunks carry the raw bytes with the byte `offset` (our firmware exposes an `offset` string; sent
+as `?offset=N`, pending on-device confirmation) and return **202** ("chunk accepted, more wanted")
+per chunk, **200** when done. **400** = the image was rejected (size/header/signature) → fails
+safe, the original slot keeps booting. A request carrying an `Origin` header is refused **403**
+(our minimal client sends none). The device validates the whole image (header → SHA-512 → Ed25519
+→ dual-slot) before `execute` flips the boot marker, so a malformed/incomplete upload cannot boot.
+This path is **untested on hardware** — validate on the bench with recovery ready.
 
 ## Rollback / recovery
 
