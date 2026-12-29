@@ -45,8 +45,9 @@ not consulted at all (a direct SWD flash write). The header fields must stay val
 The OTA signature check is entirely in **writable firmware we dumped** — that is exactly why
 the RAM bypass works. At **boot** there is no Ed25519 check: the ROM validates `Image1`, and
 `Image1` gates `Image2` by the `RTKWin` magic (intact in a patched image). Secure boot /
-flash-encryption are eFuse-controlled and appear **absent on this chip generation** — confirm
-non-destructively with the console `efuse_get` command before flashing.
+flash-encryption are eFuse-controlled and appear **absent on this chip generation**. (`efuse_get`
+is an internal symbol, **not** an app-console command — the console answers `unknown command` — so
+it can't be read back directly; rely on the generational evidence plus the clip backup.)
 
 ## The verifier & the bypass poke
 

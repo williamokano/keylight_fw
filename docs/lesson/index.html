@@ -309,7 +309,7 @@ pub extern "C" fn <span class="good">reconnect_followup</span>(timer: *mut u32) 
       <li><b>Reversible static patch</b> — edit a <em>copy</em> of the <code>.bin</code>, check it in Ghidra. No flashing.</li>
       <li><b>Emulate before flashing</b> — <code>Unicorn Engine</code> loads the blob at <code>0x30000000</code>, you stub the SDK and run the reconnect loop with the patch. Zero brick risk.</li>
       <li><b>Extend + re-sign</b> — append the cave, fix sizes, signature bypass over HTTP.</li>
-      <li><b>Flash with a safety net</b> — USB-serial on the recovery UART in hand before any flash.</li>
+      <li><b>Flash with a safety net</b> — a SOIC-8 clip (flash recovery) in hand before any flash; SWD on J6 is unresponsive on this unit.</li>
     </ol>
     <div class="note good"><b>The good news:</b> for this light's specific bug, the "minimal" fix is almost a one-instruction patch (swap <em>disable</em> for <em>re-arm</em>). The <em>correct</em> version (retry only while disconnected) is the detour above — and it's the perfect study project, because it touches every concept on this page.</div>
   </div>
@@ -369,7 +369,7 @@ pub extern "C" fn <span class="good">reconnect_followup</span>(timer: u32) {
       <div class="controls"><button class="btn primary" id="pokebtn">POST /elgato/uart → ATSE poke ▸</button></div>
       <div class="decode-out" id="pokeout"><span class="muted">Original entry: <code>push {...}</code>. We swap it for "always return 0".</span></div>
     </div>
-    <div class="note warn">The physical <b>UART pins</b> are only for recovery if it bricks. The bypass itself is <b>HTTP</b>. And the poke is volatile: it's gone on the next boot — so the OTA flash must happen in the same session.</div>
+    <div class="note warn">Recovery if it bricks is a <b>SOIC-8 clip</b> on the flash chip (SWD on J6 is unresponsive on this unit; the physical UART is console-only). The bypass itself is <b>HTTP</b>. And the poke is volatile: it's gone on the next boot — so the OTA flash must happen in the same session.</div>
     <script>(function(){var b=document.getElementById('pokebtn'),box=document.getElementById('vbytes'),out=document.getElementById('pokeout');b.addEventListener('click',function(){var nv=['00','20','70','47'];[].forEach.call(box.children,function(el,i){el.classList.add('on');el.firstChild.textContent=nv[i];});out.innerHTML='<span class="pill">ATSE=3004A1B0[47702000]</span><span class="arrow"> ⟶ </span><span class="pill" style="border-color:var(--good);color:var(--good)">movs r0,#0; bx lr</span><div style="margin-top:10px;font-family:var(--body)" class="muted">The verifier now <b>returns 0 (valid)</b> for any image. The OTA accepts ours.</div>';b.disabled=true;});})();</script>
   </div>
 </section>

@@ -97,5 +97,8 @@ These addresses are **per-build**. For another firmware version, redo the RE.
 
 ## Open items
 
-- `POST /elgato/uart` body format on RTL8195A and the semantics of `ATSC` (for flashing).
+- ~~`POST /elgato/uart` body format on RTL8195A and the semantics of `ATSC`~~ — **resolved**: body
+  is raw `NAME=args`; `ATSE=<addr>,<value>` writes, `ATSC` clears the OTA signature marker. See
+  `docs/REVERSING.md` §7.
 - Confirm SDRAM region loading at boot (that appended bytes map at `0x30088000`) on real HW.
+- Validate the OTA wire framing (`?offset=N`, 202/200) on hardware — currently RE-inferred.
