@@ -30,6 +30,25 @@ address can leave the light unable to boot; recovery is via a **SOIC-8 clip** on
 (SWD on the J6 header is unresponsive on this unit). Do this only on your own light, and read
 `docs/RECOVERY.md` before flashing anything.
 
+## Disclaimer
+
+This is an **independent, non-commercial case study** in reverse engineering and firmware repair,
+published for educational purposes. It is **not affiliated with, authorized, endorsed, or sponsored
+by Corsair Gaming, Inc. or Elgato.** "Elgato", "Key Light", "Corsair" and all related names, logos
+and trademarks are the property of their respective owners and are used here only for identification
+and interoperability.
+
+The work here was carried out by the author on their **own, legally-owned** unit — a **discontinued**
+product with a bug that is critical for the author's own use — with full knowledge of the risks,
+including that modifying firmware can permanently damage the device.
+
+Everything is provided **"AS IS", without warranty of any kind, and with no guarantees** — not of
+correctness, safety, fitness for any purpose, nor that it will work on (or avoid damaging) your
+device. The signature bypass and flashing are **experimental and, at the time of writing, untested
+on hardware**. **Use entirely at your own risk.** You alone are responsible for what you do to your
+own hardware; the author accepts no liability for any damage, data loss, or other consequence. If
+you are not prepared to potentially brick your device, do not proceed.
+
 ## Target
 
 | | |

@@ -125,10 +125,7 @@ pub struct SigCheck {
 /// Verify the Ed25519 signature: Ed25519_Verify(slot key, SHA-512(header[0:64] ‖
 /// payload), signature). Only the slot-2 production key is known.
 pub fn verify_signature(bin: &[u8]) -> Result<SigCheck> {
-    let h = Header::parse(bin)?;
-    if bin.len() < HEADER_SIZE {
-        bail!("file smaller than the header");
-    }
+    let h = Header::parse(bin)?; // already rejects files smaller than HEADER_SIZE
     if h.signature_id != 2 {
         return Ok(SigCheck {
             signature_id: h.signature_id,
@@ -218,5 +215,18 @@ mod tests {
     fn slot2_pubkey_is_a_valid_point() {
         // The embedded key must decode (a bad key would make every check error).
         assert!(VerifyingKey::from_bytes(&SLOT2_PUBKEY).is_ok());
+    }
+
+    #[test]
+    fn parse_rejects_short_file() {
+        assert!(Header::parse(&[0u8; HEADER_SIZE - 1]).is_err());
+    }
+
+    #[test]
+    fn oversized_payload_size_errors_not_panics() {
+        // A header claiming a payload larger than the file must error cleanly, not panic.
+        let mut bin = fake_image(2, 32);
+        bin[OFF_PAYLOAD_SIZE..OFF_PAYLOAD_SIZE + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(verify_signature(&bin).is_err());
     }
 }

@@ -80,16 +80,21 @@ fn read_response(stream: &mut TcpStream, addr: &str) -> Result<Resp> {
             Err(e) => return Err(e).context("reading response"),
         }
     }
+    parse_response(&raw, timed_out).with_context(|| format!("from {addr}"))
+}
 
+/// Pure parse + guard ladder for a raw HTTP response. Fails closed: an empty reply, a header that
+/// never terminated, a status line that won't parse, or a timeout that left a declared
+/// `Content-Length` unmet all become errors rather than a bogus `Resp { status: 0 }` or a silently
+/// truncated body. Separated from the socket I/O so it is unit-testable.
+fn parse_response(raw: &[u8], timed_out: bool) -> Result<Resp> {
     if raw.is_empty() {
-        bail!("empty response from {addr} (connection produced no data)");
+        bail!("empty response (connection produced no data)");
     }
     let split = raw
         .windows(4)
         .position(|w| w == b"\r\n\r\n")
-        .with_context(|| {
-            format!("response from {addr} had no complete HTTP header (connection ended early)")
-        })?;
+        .context("response had no complete HTTP header (connection ended early)")?;
     let head = String::from_utf8_lossy(&raw[..split]).into_owned();
     let body = raw[split + 4..].to_vec();
 
@@ -99,8 +104,7 @@ fn read_response(stream: &mut TcpStream, addr: &str) -> Result<Resp> {
         if let Some(n) = content_length(&head) {
             if body.len() < n {
                 bail!(
-                    "response from {addr} timed out mid-body ({} of {n} bytes received); \
-                     the operation's outcome is UNKNOWN",
+                    "response timed out mid-body ({} of {n} bytes received); outcome is UNKNOWN",
                     body.len()
                 );
             }
@@ -117,7 +121,7 @@ fn read_response(stream: &mut TcpStream, addr: &str) -> Result<Resp> {
         .unwrap_or(0);
     if status == 0 {
         bail!(
-            "could not parse HTTP status line from {addr}: {:?}",
+            "could not parse HTTP status line: {:?}",
             head.lines().next().unwrap_or("")
         );
     }
@@ -180,5 +184,72 @@ fn body_complete(raw: &[u8]) -> bool {
     match content_length(&head) {
         Some(n) => raw.len() >= split + 4 + n,
         None => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{body_complete, content_length, parse_response};
+
+    #[test]
+    fn content_length_parse() {
+        assert_eq!(
+            content_length("HTTP/1.1 200 OK\r\nContent-Length: 12"),
+            Some(12)
+        );
+        // case-insensitive key, surrounding whitespace
+        assert_eq!(content_length("x\r\ncontent-length:  7  "), Some(7));
+        assert_eq!(content_length("HTTP/1.1 200 OK\r\nX: y"), None); // absent
+        assert_eq!(content_length("content-length: notnum"), None); // non-numeric
+    }
+
+    #[test]
+    fn body_complete_rules() {
+        // header not terminated yet
+        assert!(!body_complete(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n"));
+        // terminated, body short / exact / over
+        assert!(!body_complete(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nA"
+        ));
+        assert!(body_complete(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nAB"
+        ));
+        assert!(body_complete(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nABCD"
+        ));
+        // no Content-Length -> never "complete" by this rule (relies on EOF)
+        assert!(!body_complete(b"HTTP/1.1 200 OK\r\n\r\nhello"));
+    }
+
+    #[test]
+    fn parse_response_guard_ladder() {
+        // empty -> error
+        assert!(parse_response(b"", false).is_err());
+        // no terminated header -> error
+        assert!(parse_response(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n", false).is_err());
+        // unparseable status line -> error (not a bogus status:0)
+        assert!(parse_response(b"garbage line\r\n\r\n", false).is_err());
+        // timeout + Content-Length unmet -> truncation error
+        assert!(
+            parse_response(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nshort", true).is_err()
+        );
+        // timeout but body satisfied -> OK (not a false truncation)
+        let ok = parse_response(
+            b"HTTP/1.1 202 Accepted\r\nContent-Length: 2\r\n\r\nAB",
+            true,
+        )
+        .unwrap();
+        assert_eq!(ok.status, 202);
+        // clean EOF, no Content-Length -> OK on status
+        let ok = parse_response(b"HTTP/1.1 200 OK\r\n\r\nbody", false).unwrap();
+        assert_eq!(ok.status, 200);
+        assert_eq!(ok.body, b"body");
+        // 400 parses fine (callers decide it's a rejection)
+        assert_eq!(
+            parse_response(b"HTTP/1.1 400 Bad\r\n\r\n", false)
+                .unwrap()
+                .status,
+            400
+        );
     }
 }
