@@ -711,7 +711,7 @@ fn cmd_dump(host: &str, start: &str, len: u64, out: &std::path::Path, yes: bool)
     if !yes {
         println!("DRY-RUN. Nothing sent. Re-run with --yes to actually read from the device.");
         println!(
-            "Tip: dump small per-device regions (config/efuse). A full image is faster over SWD."
+            "Tip: dump small per-device regions (config/efuse). A full image needs a SOIC-8 clip (SWD on J6 is unresponsive here)."
         );
         return Ok(());
     }
@@ -754,7 +754,7 @@ fn cmd_dump(host: &str, start: &str, len: u64, out: &std::path::Path, yes: bool)
             println!("first unparsed response: {sample}");
         }
         println!("Likely cause: /elgato/uart does not return console output over HTTP (the ATSD");
-        println!("result goes to the physical serial console). Read memory via UART/SWD instead.");
+        println!("result goes to the physical serial console). Read memory via the wired UART (ATSD) instead.");
     }
     Ok(())
 }

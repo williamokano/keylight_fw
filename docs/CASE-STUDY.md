@@ -138,15 +138,17 @@ Consequences for validation:
   verifier `FUN_3004a1b0` to return 0. See `docs/FLASHING.md`. This step is still
   experimental (untested on RTL8195A) and guarded off by default.
 - `kl-tool dump` (ATSD over HTTP) can back up small per-device regions (config/keys) as a
-  safeguard; a full image/ROM dump is far faster over SWD (`ATSJ` shows JTAG is controllable).
+  safeguard; a full image dump needs a SOIC-8 clip on the flash chip — SWD on J6 is unresponsive on
+  this unit (`ATSJ` shows the port is software-controllable, but the DAP never attaches).
 
 ## Phase 2: a full virtual light
 
 Running the whole firmware (its HTTP server over lwip, reachable with `curl`, LED state as a
-host variable) is classic **high-level re-hosting**. It needs the Realtek **ROM** (SWD or
-chip-off dump) plus peripheral models (flash controller, I²C LED driver, timers) and an
-lwip↔TAP bridge. Renode or a HALucinator-style HLE is the right tool. The function-level
-harness here is the first step; the ROM dump is the gate to the rest.
+host variable) is classic **high-level re-hosting**. The Realtek **ROM is already dumped** (via
+`ATSD` over the console — no SWD needed), so what remains is peripheral models (flash controller,
+I²C LED driver, timers) and an lwip↔TAP bridge. Renode or a HALucinator-style HLE is the right
+tool. The function-level harness here is the first step. (For testing `kl-tool` itself, a mock
+HTTP "fake light" is far cheaper than full re-hosting.)
 
 ## Why this matters
 

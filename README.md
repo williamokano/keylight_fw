@@ -26,8 +26,9 @@ This repository contains:
 
 This modifies a device's firmware. The **signature bypass** and **flashing** steps are
 **experimental and untested** on RTL8195A hardware — they default to *dry-run*. A wrong
-address can leave the light unable to boot; recovery is via the board's **UART pins**. Do
-this only on your own light, and have a USB-serial adapter ready before flashing anything.
+address can leave the light unable to boot; recovery is via a **SOIC-8 clip** on the flash chip
+(SWD on the J6 header is unresponsive on this unit). Do this only on your own light, and read
+`docs/RECOVERY.md` before flashing anything.
 
 ## Target
 
@@ -150,8 +151,8 @@ light to accept it you must **neutralize the verifier** — over HTTP, via `POST
 [`docs/FLASHING.md`](docs/FLASHING.md). How we found all of this is in
 [`docs/REVERSING.md`](docs/REVERSING.md); the component breakdown is in
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). An illustrated lesson lives in
-[`docs/lesson/index.html`](docs/lesson/index.html). UART capture and SWD dumping (Pi Pico)
-are in [`docs/HARDWARE.md`](docs/HARDWARE.md).
+[`docs/lesson/index.html`](docs/lesson/index.html). UART capture and the memory dump (Pi Pico)
+are in [`docs/HARDWARE.md`](docs/HARDWARE.md) (SWD on J6 turned out unresponsive on this unit).
 
 ## Status
 

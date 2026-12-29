@@ -92,7 +92,8 @@ This also confirms `/elgato/uart` executes commands on your unit.
 ## 7. Flash the patched firmware (the risky step) — with safeguards
 
 Do this only after: (a) the bug is reproduced on hardware (step 6), (b) the fix is validated
-in emulation (step 3), and (c) you have a **USB-serial UART adapter** in hand for recovery.
+in emulation (step 3), and (c) you have a **SOIC-8 clip** (flash-recovery) in hand for the
+`--i-have-recovery` gate — SWD on J6 is unresponsive on this unit, so UART is not a recovery path.
 
 Why the brick risk is low here:
 
@@ -104,7 +105,8 @@ Why the brick risk is low here:
 - **The patch is minimal and emulation-validated** — a 4-byte call redirect plus a ~72-byte
   appended function, proven to behave correctly.
 - **You keep the factory image.** `firmware/Firmware_Key_Light.bin` (known SHA-256) is the
-  exact recovery image; the UART bootloader can re-flash it if anything goes wrong.
+  exact recovery image; a SOIC-8 clip on the flash chip can re-flash it if anything goes wrong
+  (SWD on J6 is unresponsive on this unit, so it is not the recovery path).
 
 Pre-flight checks:
 ```bash

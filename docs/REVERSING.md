@@ -61,8 +61,9 @@ Link-state signal for the fix: the app keeps the lwip netif pointer in the globa
 - **It lives in writable firmware** (handler + Ed25519 in SDRAM `Image3`; SHA-512 primitives in
   SRAM `Image2`), *not* the ROM — which is why the runtime bypass works. Boot-time has no Ed25519:
   the ROM validates `Image1`, and `Image1` gates `Image2` by the `RTKWin` magic.
-- Bypass: poke `movs r0,#0; bx lr` (`0x47702000`) at `0x3004a1b0` → always "valid". Or install
-  via uartburn (raw flash write), which never runs this handler. Full write-up: `docs/FLASHING.md`.
+- Bypass: poke `movs r0,#0; bx lr` (`0x47702000`) at `0x3004a1b0` → always "valid". (There is no
+  uartburn raw-flash path on Ameba1 — `reboot uartburn` just reboots; a direct flash write that
+  skips this handler would need a SOIC-8 clip.) Full write-up: `docs/FLASHING.md`.
 
 ## 5. Tools and artifacts
 
