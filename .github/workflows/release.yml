@@ -24,6 +24,7 @@ jobs:
           title: $version
           token: ${{ secrets.GITHUB_TOKEN }}
 
+  # Linux + Windows build in parallel, one runner each.
   upload-binaries:
     needs: create-release
     strategy:
@@ -34,10 +35,6 @@ jobs:
             os: ubuntu-latest
           - target: aarch64-unknown-linux-musl
             os: ubuntu-latest
-          - target: x86_64-apple-darwin
-            os: macos-latest
-          - target: aarch64-apple-darwin
-            os: macos-latest
           - target: x86_64-pc-windows-msvc
             os: windows-latest
     runs-on: ${{ matrix.os }}
@@ -47,6 +44,30 @@ jobs:
         uses: taiki-e/upload-rust-binary-action@v1
         with:
           # Both host binaries, archived together per target.
+          bin: kl-tool,kl-patcher
+          target: ${{ matrix.target }}
+          archive: keylight-tools-$tag-$target
+          checksum: sha256
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+  # Both Apple targets, but at most one macOS runner at a time (`max-parallel: 1`):
+  # an arm64 `macos-latest` builds the aarch64 binary natively and cross-compiles
+  # the x86_64 one. This avoids needing two macOS runners at once — GitHub would not
+  # provision the second concurrently, and the aarch64 upload timed out ("job was
+  # not acquired by Runner") in v0.2.0.
+  upload-macos-binaries:
+    needs: create-release
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        target: [x86_64-apple-darwin, aarch64-apple-darwin]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build and upload kl-tool + kl-patcher
+        uses: taiki-e/upload-rust-binary-action@v1
+        with:
           bin: kl-tool,kl-patcher
           target: ${{ matrix.target }}
           archive: keylight-tools-$tag-$target

@@ -11,6 +11,15 @@ describe the feature and why it matters — not the merge commits.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-30
+
+### Fixed
+- Release workflow: build both Apple targets (`x86_64-apple-darwin` and
+  `aarch64-apple-darwin`) on a single macOS runner (`max-parallel: 1`), so a
+  release no longer needs two macOS runners at once. In 0.2.0 the second macOS job
+  timed out ("job was not acquired by Runner of type hosted") and the
+  `aarch64-apple-darwin` binary was missing from the release.
+
 ## [0.2.0] - 2026-12-30
 
 ### Added
