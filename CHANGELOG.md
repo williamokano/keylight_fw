@@ -11,6 +11,8 @@ describe the feature and why it matters — not the merge commits.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-30
+
 ### Added
 - **Hardware access + on-device memory dump, no soldering.** A Raspberry Pi Pico
   running `debugprobe` reads the Key Light's LOGUART (J8) and drives its AT
@@ -37,6 +39,13 @@ describe the feature and why it matters — not the merge commits.
   not a container fault. With no log dir mounted the container is healthy.
 
 ### Changed
+- **Symbol recovery is now a Rust subcommand**, `kl-patcher symbols`, replacing
+  `scripts/recover_symbols.py` (removed). A strangler-fig / differential rewrite
+  that reuses the crate's Thumb decoders: the Python oracle was retired only after
+  the Rust output was proven **byte-identical** on the real firmware (142 resolved,
+  40 ambiguous). `scripts/diff_symbols.sh` asserts that byte-identity against the
+  committed golden `scripts/symbols.json` (and, optionally, a checked-out copy of
+  the original Python). The emulation validators and dump scripts stay in Python.
 - Docker image is now NAS-friendly, the LinuxServer.io way: the entrypoint, when
   started as root, **chowns the mounted data dirs** (`/logs`, `/data`, plus any in
   `$CHOWN_PATHS`) to `PUID:PGID` and then drops to that user (default `1000:1000`)
@@ -92,16 +101,11 @@ gives you host tools to inspect it, talk to it over the network, and
 - `dump` — document the `ATSD`-over-HTTP memory-read attempt (see below).
 
 ### Reverse engineering
-- `kl-patcher symbols` — recover function names from the firmware's own
+- `scripts/recover_symbols.py` — recover function names from the firmware's own
   trace strings; names **142** functions on 1.0.3-222 (including
   `wifi_autoreconnect`, `reconnect_timer`, `ElgatoHTTPD`, the HTTP/OTA/pairing
   handlers and `IntFirmwareSignatureVerify`). The map is committed as
-  `scripts/symbols.json`. Ported from the original `scripts/recover_symbols.py`
-  (now removed); `scripts/diff_symbols.sh` asserts the Rust output is
-  byte-identical to the committed golden `scripts/symbols.json` on the real
-  firmware (and, optionally, to a checked-out copy of the original Python) — a
-  strangler-fig / differential rewrite that reuses the Thumb decoders in
-  `kl-patcher`.
+  `scripts/symbols.json`.
 - Confirmed live that `POST /elgato/uart` always answers `HTTP 200` with an empty
   body — AT output goes to the physical UART only, so there is **no memory
   read-back channel over HTTP** (`GET` → 404, an `Origin` header → 403). The body
